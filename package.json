@@ -17,13 +17,23 @@
     "node": ">=22.19.0"
   },
   "main": "./out/main/index.js",
+  "author": {
+    "name": "wangsrGit119",
+    "email": "1215618342@qq.com"
+  },
   "build": {
     "appId": "com.personal.agent.desktop",
     "productName": "折光",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "npmRebuild": false,
     "files": [
       "out/**/*",
-      "node_modules/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/canvas/**",
+      "!node_modules/pdfjs-dist/**"
     ],
     "extraResources": [
       {
@@ -31,20 +41,41 @@
         "to": "agent-icon.png"
       }
     ],
+    "artifactName": "${name}-${version}-${os}-${arch}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "releaseType": "release"
+      }
+    ],
     "mac": {
-      "icon": "resources/agent-icon.icns"
+      "icon": "resources/agent-icon.icns",
+      "category": "public.app-category.productivity",
+      "target": ["dmg", "zip"]
     },
     "win": {
-      "icon": "resources/agent-icon.ico"
+      "icon": "resources/agent-icon.ico",
+      "target": ["nsis"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
     },
     "linux": {
-      "icon": "resources/agent-icon.png"
+      "icon": "resources/agent-icon.png",
+      "category": "Utility",
+      "target": ["AppImage", "deb"]
     }
   },
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "pack": "npm run build && electron-builder --dir",
+    "dist": "npm run build && electron-builder",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:linux": "npm run build && electron-builder --linux",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "worker:smoke": "node scripts/worker-smoke.mjs",
     "test:request-debug": "node --experimental-strip-types --test scripts/request-debug.test.mjs",
@@ -74,6 +105,7 @@
     "@types/react-dom": "^19.1.7",
     "@vitejs/plugin-react": "^5.0.0",
     "electron": "^45.0.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^4.0.0",
     "esbuild": "^0.25.12",
     "typescript": "^5.9.2",

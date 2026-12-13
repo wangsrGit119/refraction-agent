@@ -66,6 +66,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   const supervisor = { setWorkspace: () => {}, request: async (command) => {
     if (command.type === "bootstrap") return { workspace: downloads, state: snapshot(downloads, false), sessions: [], models: [], providers: [], credentials: [], permissionMode: "default" };
     if (command.type === "session.list") return [];
+    if (command.type === "skill.available") return [];
     if (command.type === "workspace.switch") {
       const state = snapshot(command.path);
       // The real worker flushes session_state before its command reply. Make that

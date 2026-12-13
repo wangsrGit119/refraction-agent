@@ -4,7 +4,7 @@
 
 Refraction Agent is a locally running desktop AI workspace for macOS, Windows, and Linux. It brings multi-workspace chat, file previews, project memory, and Agent Skills together. Connect a model service compatible with the OpenAI or Anthropic APIs and inspect optional request diagnostics.
 
-> This project is in early development. Configuration and features may change. Release packaging, code signing, and notarization are not configured yet.
+> This project is in early development, and configuration or features may change. Pushing a version tag triggers GitHub Actions to build macOS, Windows, and Linux installers. The installers are currently unsigned and macOS notarization is not configured.
 
 ## Features
 
@@ -41,7 +41,7 @@ npm run build
 npm start
 ```
 
-`npm run build` creates the Electron main process, preload script, and renderer. Installer packaging, code signing, and auto-updates are not configured in this repository yet.
+`npm run build` creates the Electron main process, preload script, and renderer. Run `npm run dist:mac`, `npm run dist:win`, or `npm run dist:linux` on the corresponding operating system to build installers. Push a `v*` tag matching the version in `package.json` to run verification, build installers for each platform, and create a GitHub Release. See [CONTRIBUTING.md](CONTRIBUTING.md) for details. Code signing, notarization, and automatic updates are not configured yet.
 
 ## Model setup
 

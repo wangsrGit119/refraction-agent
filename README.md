@@ -4,7 +4,7 @@
 
 Refraction Agent 是一个本地运行的桌面 AI 工作台，适用于 macOS、Windows 和 Linux。它把多工作区对话、文件预览、项目记忆和 Agent Skills 放在一起；你可以连接兼容 OpenAI 或 Anthropic 协议的模型，并查看模型请求日志。
 
-> 项目处于早期开发阶段。配置格式和功能可能继续调整，发布包尚未配置自动签名或公证。
+> 项目处于早期开发阶段，配置格式和功能可能继续调整。推送版本 tag 后，GitHub Actions 会构建 macOS、Windows 和 Linux 安装包；当前安装包尚未配置代码签名或公证。
 
 ## 功能
 
@@ -41,7 +41,7 @@ npm run build
 npm start
 ```
 
-`npm run build` 生成 Electron 主进程、预加载脚本和渲染界面。当前仓库没有配置安装包制作、代码签名或自动更新流程。
+`npm run build` 生成 Electron 主进程、预加载脚本和渲染界面。可用 `npm run dist:mac`、`npm run dist:win`、`npm run dist:linux` 在对应系统制作安装包。推送与 `package.json` 版本相同的 `v*` tag 后，GitHub Actions 会运行完整检查、构建各平台安装包并创建 GitHub Release。详细流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。目前未配置代码签名、公证或自动更新。
 
 ## 模型配置
 
