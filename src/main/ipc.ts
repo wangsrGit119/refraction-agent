@@ -1,0 +1,329 @@
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { CommandSchema, type Command, type SessionSnapshot, type SessionSummary } from "@shared/ipc";
+import type { Store } from "./store.js";
+import type { Supervisor } from "./supervisor.js";
+
+export function registerIpc(
+  store: Store,
+  supervisor: Supervisor,
+  getWindow: () => BrowserWindow | null,
+): void {
+  ipcMain.handle("refraction-agent:cmd", async (_event, raw: unknown) => {
+    const parsed = CommandSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("非法命令");
+    return route(parsed.data);
+  });
+
+  async function route(cmd: Command): Promise<unknown> {
+    switch (cmd.type) {
+      case "debug.openFolder": {
+        const state = await supervisor.request({ type: "debug.get" }) as { logFile?: string };
+        if (!state.logFile) throw new Error("日志目录尚未就绪");
+        const dir = path.dirname(state.logFile);
+        await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+        const error = await shell.openPath(dir);
+        if (error) throw new Error(error);
+        return { ok: true };
+      }
+      case "skill.import": {
+        const win = getWindow();
+        if (!win) return null;
+        const selected = await dialog.showOpenDialog(win, {
+          title: "导入 Skill 文件夹（包含 SKILL.md）",
+          properties: ["openDirectory"],
+        });
+        const source = selected.filePaths[0];
+        if (selected.canceled || !source) return null;
+        return supervisor.request({ type: "skill.importFromPath", path: source });
+      }
+      case "skill.importFromPath":
+        throw new Error("只能通过导入对话框添加 Skill");
+      case "attachment.pick": {
+        const win = getWindow();
+        if (!win) return [];
+        const selected = await dialog.showOpenDialog(win, {
+          title: "添加文件到对话",
+          properties: ["openFile", "multiSelections"],
+        });
+        if (selected.canceled) return [];
+        const attachments = [];
+        let imageBytes = 0;
+        for (const file of selected.filePaths.slice(0, 8)) {
+          const stat = await fs.stat(file);
+          if (!stat.isFile()) continue;
+          const name = path.basename(file);
+          const extension = path.extname(file).toLowerCase();
+          if ([".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extension)) {
+            if (stat.size > 8 * 1024 * 1024) throw new Error(`${name} 超过 8 MB，暂不支持作为图片添加`);
+            imageBytes += stat.size;
+            if (imageBytes > 16 * 1024 * 1024) throw new Error("单次添加的图片总大小不能超过 16 MB");
+            const mimeType = extension === ".jpg" ? "image/jpeg" : extension === ".jpeg" ? "image/jpeg" : `image/${extension.slice(1)}`;
+            attachments.push({ name, path: file, image: { type: "image", data: (await fs.readFile(file)).toString("base64"), mimeType } });
+          } else if (stat.size <= 1024 * 1024 && ![".pdf", ".docx", ".xlsx", ".pptx", ".zip"].includes(extension)) {
+            const data = await fs.readFile(file);
+            if (!data.includes(0)) {
+              try { attachments.push({ name, path: file, text: new TextDecoder("utf-8", { fatal: true }).decode(data) }); }
+              catch { attachments.push({ name, path: file }); }
+            }
+            else attachments.push({ name, path: file });
+          } else attachments.push({ name, path: file });
+        }
+        return attachments;
+      }
+      case "bootstrap": {
+        const data = (await supervisor.request(cmd)) as Record<string, unknown>;
+        return {
+          ...data,
+          ...workspaceDirectory(data.sessions as SessionSummary[]),
+          agentName: store.agentName,
+          agentLogo: store.agentLogoDataUrl,
+          credentials: Object.keys(store.getCredentials()),
+        };
+      }
+
+      case "agent.name.set": {
+        const agentName = store.setAgentName(cmd.name);
+        app.setName(agentName);
+        getWindow()?.setTitle(agentName);
+        return { agentName };
+      }
+
+      case "agent.logo.pick": {
+        const win = getWindow();
+        if (!win) return null;
+        const selected = await dialog.showOpenDialog(win, {
+          title: "选择智能体 Logo",
+          properties: ["openFile"],
+          filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
+        });
+        const picked = selected.filePaths[0];
+        if (selected.canceled || !picked) return null;
+        const stats = await fs.stat(picked);
+        if (stats.size > 4 * 1024 * 1024) throw new Error("图片不能超过 4 MB");
+        const source = nativeImage.createFromPath(picked);
+        const size = source.getSize();
+        if (source.isEmpty() || !size.width || !size.height) throw new Error("无法读取这张图片");
+        if (size.width > 4096 || size.height > 4096) throw new Error("图片尺寸不能超过 4096 × 4096");
+        const side = Math.min(size.width, size.height);
+        const square = source.crop({
+          x: Math.floor((size.width - side) / 2),
+          y: Math.floor((size.height - side) / 2),
+          width: side,
+          height: side,
+        }).resize({ width: 512, height: 512, quality: "best" });
+        const png = square.toPNG();
+        if (png.length > 4 * 1024 * 1024) throw new Error("Logo 转换后超过 4 MB");
+        await fs.mkdir(path.dirname(store.agentLogoPath), { recursive: true, mode: 0o700 });
+        await fs.writeFile(`${store.agentLogoPath}.tmp`, png, { mode: 0o600 });
+        await fs.rename(`${store.agentLogoPath}.tmp`, store.agentLogoPath);
+        const icon = nativeImage.createFromBuffer(png);
+        win.setIcon(icon);
+        if (app.dock) app.dock.setIcon(icon);
+        return { agentLogo: `data:image/png;base64,${png.toString("base64")}` };
+      }
+
+      case "agent.logo.reset": {
+        await fs.rm(store.agentLogoPath, { force: true });
+        const defaultIconPath = app.isPackaged
+          ? path.join(process.resourcesPath, "agent-icon.png")
+          : path.join(app.getAppPath(), "resources", "agent-icon.png");
+        const icon = nativeImage.createFromPath(defaultIconPath);
+        getWindow()?.setIcon(icon);
+        if (app.dock && !icon.isEmpty()) app.dock.setIcon(icon);
+        return { agentLogo: null };
+      }
+
+      case "credential.status":
+        return Object.fromEntries(Object.keys(store.getCredentials()).map((p) => [p, true]));
+
+      case "credential.set": {
+        await store.setCredential(cmd.provider, cmd.key);
+        return supervisor.request(cmd);
+      }
+
+      case "provider.save": {
+        // Key 留在主进程加密存储里，models.json 不写明文
+        if (cmd.apiKey?.trim()) await store.setCredential(cmd.id, cmd.apiKey.trim());
+        return supervisor.request(cmd);
+      }
+
+      case "provider.remove": {
+        const result = await supervisor.request(cmd);
+        await store.deleteCredential(cmd.id);
+        return result;
+      }
+
+      case "workspace.pick": {
+        const win = getWindow();
+        if (!win) return null;
+        const result = await dialog.showOpenDialog(win, {
+          title: "选择工作目录",
+          properties: ["openDirectory", "createDirectory"],
+        });
+        const picked = result.filePaths[0];
+        if (result.canceled || !picked) return null;
+        return switchWorkspace(await fs.realpath(picked));
+      }
+
+      case "workspace.switch":
+        if (!store.workspacePaths.includes(path.resolve(cmd.path))) throw new Error("请先添加这个工作区");
+        return switchWorkspace(cmd.path);
+
+      case "workspace.remove": {
+        const dir = path.resolve(cmd.path);
+        if (!store.workspacePaths.includes(dir)) throw new Error("这个工作区已不在列表中");
+        if (dir === store.defaultWorkspace) throw new Error("不能移除默认工作区");
+        const switched = store.workspace === dir ? await switchWorkspace(store.defaultWorkspace) : null;
+        store.removeWorkspace(dir);
+        const workspaces = workspaceInfos();
+        return switched ? { ...switched, workspaces } : workspaces;
+      }
+
+      case "workspace.open": {
+        const dir = path.resolve(cmd.path);
+        if (!store.workspacePaths.includes(dir)) throw new Error("这个目录不属于已添加的工作区");
+        const info = await fs.stat(dir);
+        if (!info.isDirectory()) throw new Error("工作区路径不是文件夹");
+        const error = await shell.openPath(dir);
+        if (error) throw new Error(error);
+        return { ok: true };
+      }
+
+      case "workspace.files.list":
+        return listWorkspaceFiles(store.workspace, cmd.path ?? ".");
+
+      case "workspace.file.read":
+        return readWorkspaceFile(store.workspace, cmd.path);
+
+      case "workspace.file.open": {
+        const { target } = await resolveWorkspacePath(store.workspace, cmd.path);
+        if (!(await fs.stat(target)).isFile()) throw new Error("选择的路径不是文件");
+        const error = await shell.openPath(target);
+        if (error) throw new Error(error);
+        return { ok: true };
+      }
+
+      case "session.create":
+      case "session.open": {
+        const command = cmd.type === "session.create" ? { ...cmd, workspace: cmd.workspace ?? store.defaultWorkspace } : cmd;
+        if (command.type === "session.create" && !store.workspacePaths.includes(path.resolve(command.workspace))) throw new Error("请先添加这个工作区");
+        const state = await supervisor.request(command) as SessionSnapshot;
+        store.setWorkspace(state.workspace);
+        supervisor.setWorkspace(state.workspace);
+        return state;
+      }
+
+      default:
+        return supervisor.request(cmd);
+    }
+  }
+
+  function workspaceDirectory(sessions: SessionSummary[]) {
+    store.rememberWorkspaces(sessions.map((session) => session.cwd));
+    return {
+      defaultWorkspace: store.defaultWorkspace,
+      workspaces: workspaceInfos(),
+    };
+  }
+
+  function workspaceInfos() {
+    return store.workspacePaths.map((dir) => ({ path: dir, name: path.basename(dir) || dir, isDefault: dir === store.defaultWorkspace }));
+  }
+
+  async function switchWorkspace(dir: string) {
+    const state = await supervisor.request({ type: "workspace.switch", path: dir }) as SessionSnapshot;
+    store.setWorkspace(state.workspace);
+    supervisor.setWorkspace(state.workspace);
+    const sessions = await supervisor.request({ type: "session.list" }) as SessionSummary[];
+    return { workspace: state.workspace, state, sessions, ...workspaceDirectory(sessions) };
+  }
+}
+
+async function resolveWorkspacePath(workspace: string, requested: string): Promise<{ root: string; target: string }> {
+  const root = await fs.realpath(workspace);
+  const target = await fs.realpath(path.resolve(root, requested));
+  const relative = path.relative(root, target);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error("只能预览当前工作区内的文件");
+  }
+  return { root, target };
+}
+
+async function listWorkspaceFiles(workspace: string, requested: string) {
+  let resolved: { root: string; target: string };
+  try {
+    resolved = await resolveWorkspacePath(workspace, requested);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { directory: requested, entries: [], error: "找不到这个文件夹，可能已移动或路径无效。" };
+    }
+    throw error;
+  }
+  const { root, target } = resolved;
+  const stat = await fs.stat(target);
+  if (!stat.isDirectory()) throw new Error("选择的路径不是文件夹");
+  const children = await fs.readdir(target, { withFileTypes: true });
+  const entries = [];
+  for (const child of children.slice(0, 1000)) {
+    try {
+      const { target: childPath } = await resolveWorkspacePath(root, path.join(target, child.name));
+      const childStat = await fs.stat(childPath);
+      if (!childStat.isFile() && !childStat.isDirectory()) continue;
+      entries.push({
+        name: child.name,
+        path: path.relative(root, childPath).split(path.sep).join("/") || ".",
+        kind: childStat.isDirectory() ? "directory" as const : "file" as const,
+        size: childStat.size,
+      });
+    } catch { /* Ignore broken links, inaccessible entries, and links outside this workspace. */ }
+  }
+  entries.sort((a, b) => Number(b.kind === "directory") - Number(a.kind === "directory") || a.name.localeCompare(b.name));
+  return { directory: path.relative(root, target).split(path.sep).join("/") || ".", entries };
+}
+
+async function readWorkspaceFile(workspace: string, requested: string) {
+  let resolved: { root: string; target: string };
+  try {
+    resolved = await resolveWorkspacePath(workspace, requested);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return {
+        path: requested,
+        name: path.basename(requested),
+        kind: "unsupported" as const,
+        message: "找不到这个文件，可能已移动或路径编码无效。",
+      };
+    }
+    throw error;
+  }
+  const { root, target } = resolved;
+  const stat = await fs.stat(target);
+  const relative = path.relative(root, target).split(path.sep).join("/");
+  const name = path.basename(target);
+  if (!stat.isFile()) throw new Error("选择的路径不是文件");
+  if (stat.size > 8 * 1024 * 1024) {
+    return { path: relative, name, kind: "unsupported" as const, message: "文件超过 8 MB，暂不支持预览。" };
+  }
+  const buffer = await fs.readFile(target);
+  const extension = path.extname(target).toLowerCase();
+  const mimeTypes: Record<string, string> = {
+    ".bmp": "image/bmp", ".csv": "text/csv", ".gif": "image/gif",
+    ".htm": "text/html", ".html": "text/html", ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg", ".md": "text/plain", ".pdf": "application/pdf",
+    ".png": "image/png", ".tif": "image/tiff", ".tiff": "image/tiff",
+    ".txt": "text/plain", ".webp": "image/webp", ".mp4": "video/mp4",
+    ".doc": "application/msword", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".ppt": "application/vnd.ms-powerpoint", ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  };
+  const mime = mimeTypes[extension];
+  if (!mime && buffer.includes(0)) {
+    return { path: relative, name, kind: "unsupported" as const, message: "这是二进制文件，暂不支持预览。" };
+  }
+  if (!mime && stat.size > 2 * 1024 * 1024) {
+    return { path: relative, name, kind: "unsupported" as const, message: "文本文件超过 2 MB，暂不支持预览。" };
+  }
+  return { path: relative, name, kind: "document" as const, dataUrl: `data:${mime};base64,${buffer.toString("base64")}` };
+}

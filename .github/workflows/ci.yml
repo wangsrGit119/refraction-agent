@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run test:request-debug
+      - run: npm run test:composer-prompt
+      - run: npm run worker:smoke
+      - run: npm run smoke:skills
+      - run: npm run smoke:session-delete
+      # Chromium's own sandbox cannot start inside some virtualized runners; the smoke test only exercises renderer UI.
+      - run: xvfb-run -a npm run smoke:workspace-preview
+        env:
+          ELECTRON_DISABLE_SANDBOX: "1"

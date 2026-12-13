@@ -1,0 +1,82 @@
+{
+  "name": "refraction-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Customizable personal desktop AI agent",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wangsrGit119/refraction-agent.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wangsrGit119/refraction-agent/issues"
+  },
+  "homepage": "https://github.com/wangsrGit119/refraction-agent#readme",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "main": "./out/main/index.js",
+  "build": {
+    "appId": "com.personal.agent.desktop",
+    "productName": "折光",
+    "files": [
+      "out/**/*",
+      "node_modules/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/agent-icon.png",
+        "to": "agent-icon.png"
+      }
+    ],
+    "mac": {
+      "icon": "resources/agent-icon.icns"
+    },
+    "win": {
+      "icon": "resources/agent-icon.ico"
+    },
+    "linux": {
+      "icon": "resources/agent-icon.png"
+    }
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "worker:smoke": "node scripts/worker-smoke.mjs",
+    "test:request-debug": "node --experimental-strip-types --test scripts/request-debug.test.mjs",
+    "test:composer-prompt": "node --experimental-strip-types --test scripts/composer-prompt.test.mjs",
+    "smoke:workspace-preview": "node scripts/run-workspace-preview-smoke.cjs",
+    "smoke:request-debug": "node scripts/request-debug-smoke.mjs",
+    "smoke:session-delete": "node scripts/session-delete-smoke.mjs",
+    "smoke:skills": "node scripts/skills-smoke.mjs",
+    "mock-llm": "node scripts/mock-llm.mjs"
+  },
+  "dependencies": {
+    "@cyntler/react-doc-viewer": "^1.17.1",
+    "@earendil-works/pi-coding-agent": "1.9.1",
+    "@sinclair/typebox": "^0.34.41",
+    "pdfjs-dist": "^4.8.69",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "react-markdown": "^10.1.0",
+    "rehype-sanitize": "^6.0.0",
+    "remark-gfm": "^4.0.1",
+    "zod": "^3.25.76",
+    "zustand": "^5.0.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.0",
+    "@types/react": "^19.1.9",
+    "@types/react-dom": "^19.1.7",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "^45.0.0",
+    "electron-vite": "^4.0.0",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.0"
+  }
+}

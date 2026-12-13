@@ -1,0 +1,968 @@
+import fs from "node:fs/promises";
+import { constants as fsConstants, unlinkSync } from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import {
+  createAgentSessionServices,
+  createAgentSessionFromServices,
+  SessionManager,
+  SettingsManager,
+  ModelRuntime,
+  loadSkillsFromDir,
+} from "@earendil-works/pi-coding-agent";
+import type {
+  AgentSession,
+  AgentSessionEvent,
+  AgentSessionServices,
+} from "@earendil-works/pi-coding-agent";
+import type {
+  Command,
+  Envelope,
+  ModelInfo,
+  ProbeResult,
+  ProviderInfo,
+  RequestDebugState,
+  RuntimeEvent,
+  SessionState,
+  SessionSnapshot,
+  SessionSummary,
+  PermissionMode,
+  ThinkingLevel,
+  WorkerOutbound,
+} from "@shared/ipc";
+import { approvalExtension, approvalKey, canReuseApproval, type ApprovalRequest } from "./approval.js";
+import { loadMemoryBlock, memoryTool, type MemoryPaths } from "./memory.js";
+import { installRequestDebugLogging } from "./request-debug.js";
+import { RequestLogFile } from "./request-log-file.js";
+import {
+  modelsConfigPath,
+  normalizeModel,
+  probeModels,
+  readModelsConfig,
+  writeModelsConfig,
+  type StoredProvider,
+} from "./providers.js";
+
+export interface HostOptions {
+  agentDir: string;
+  workspace: string;
+  apiKeys: Record<string, string>;
+  send: (msg: WorkerOutbound) => void;
+}
+
+const EMPTY_USAGE = { input: 0, output: 0, total: 0, cost: 0, contextPercent: 0 };
+const WORKSPACE_AGENT_DIR = ".refraction-agent";
+const SKILL_DIR_NAME = "skills";
+
+export class AgentHost {
+  private services?: AgentSessionServices;
+  private modelRuntime?: ModelRuntime;
+  private session?: AgentSession;
+  private unsub?: () => void;
+  private history?: SessionManager;
+  private commandQueue: Promise<unknown> = Promise.resolve();
+
+  private seq = 0;
+  private queue: Envelope[] = [];
+  private flushTimer: NodeJS.Timeout | null = null;
+
+  private pendingApprovals = new Map<string, (ok: boolean) => void>();
+  private sessionAllowed = new Set<string>();
+  private memory: MemoryPaths;
+  private enabledGlobalSkills: Set<string> | null = null;
+
+  /** 运行期持有的凭据（含运行中新增的），重建 runtime 时要重新注入 */
+  private apiKeys: Record<string, string>;
+  /** models.json 里的自建渠道，用于区分「内置」与「自定义」 */
+  private customProviders: Record<string, StoredProvider> = {};
+  private requestDebug: RequestDebugState = { enabled: false, entries: [], limit: 200 };
+  private permissionMode: PermissionMode = "default";
+  private requestLogFile: RequestLogFile;
+
+  constructor(private readonly opts: HostOptions) {
+    this.requestLogFile = new RequestLogFile(opts.agentDir, (writeError) => {
+      if (this.requestDebug.writeError === writeError) return;
+      this.requestDebug.writeError = writeError;
+      this.emitRequestDebug();
+    });
+    this.requestDebug.logFile = this.requestLogFile.file;
+    this.apiKeys = { ...opts.apiKeys };
+    this.memory = {
+      globalFile: path.join(opts.agentDir, "..", "memory", "MEMORY.md"),
+      workspaceFile: path.join(opts.workspace, WORKSPACE_AGENT_DIR, "MEMORY.md"),
+    };
+  }
+
+  async init(): Promise<void> {
+    const { agentDir, workspace } = this.opts;
+    await fs.mkdir(path.join(agentDir, "sessions"), { recursive: true });
+    await fs.mkdir(path.join(agentDir, SKILL_DIR_NAME), { recursive: true });
+    await fs.mkdir(workspace, { recursive: true });
+    this.memory.workspaceFile = await this.prepareWorkspaceResources(workspace);
+
+    try {
+      const saved = JSON.parse(await fs.readFile(path.join(agentDir, "debug-settings.json"), "utf8"));
+      this.requestDebug.enabled = saved?.enabled === true;
+    } catch { /* Default to disabled when no preference has been saved. */ }
+    try {
+      const saved = JSON.parse(await fs.readFile(path.join(agentDir, "permissions.json"), "utf8"));
+      if (saved?.mode === "full") this.permissionMode = "full";
+    } catch { /* Default to confirmation mode. */ }
+    if (process.env.REFRACTION_AGENT_DEBUG_REQUESTS === "1") this.requestDebug.enabled = true;
+    this.requestDebug.entries = await this.requestLogFile.recent(this.requestDebug.limit);
+
+    this.customProviders = (await readModelsConfig(agentDir)).providers;
+    this.enabledGlobalSkills = await this.readEnabledGlobalSkills();
+    const modelRuntime = await this.createRuntime();
+    this.modelRuntime = modelRuntime;
+    this.services = await this.createServices(modelRuntime);
+
+    this.push({ kind: "ready", version: "0.1.0", pid: process.pid });
+    this.emitRequestDebug();
+
+    // models.json 写错时 pi 会静默降级成「没有任何模型」，不显式报出来会让人以为是没配 key
+    const configError = modelRuntime.getError();
+    if (configError) {
+      this.push({
+        kind: "error",
+        code: "E_CONFIG",
+        message: `模型配置有问题：${configError}`,
+        retryable: false,
+      });
+    }
+
+    // 注意：必须用「真正可用」的模型判断，而不是模型目录条数
+    const available = await this.availableModelObjects();
+    if (available.length > 0) {
+      await this.openSession(undefined);
+    } else {
+      this.push({
+        kind: "error",
+        code: "E_NO_CREDENTIAL",
+        message: "还没有可用的模型凭据，请先在设置里填入 API Key。",
+        retryable: false,
+      });
+      this.push({ kind: "session_state", state: this.snapshot() });
+    }
+
+    await this.emitModels();
+    await this.emitProviders();
+    await this.emitSessions();
+  }
+
+  private async createRuntime(): Promise<ModelRuntime> {
+    const runtime = await ModelRuntime.create({
+      authPath: path.join(this.opts.agentDir, "auth.json"),
+      modelsPath: modelsConfigPath(this.opts.agentDir),
+    });
+    installRequestDebugLogging(runtime, {
+      enabled: () => this.requestDebug.enabled,
+      write: (entry) => {
+        // Stop collecting immediately, including responses from in-flight requests.
+        if (!this.requestDebug.enabled) return;
+        if (process.env.REFRACTION_AGENT_DEBUG_REQUESTS === "1") console.log(`[request] ${JSON.stringify(entry)}`);
+        this.requestLogFile.append(entry);
+        this.requestDebug.entries = [...this.requestDebug.entries, entry].slice(-this.requestDebug.limit);
+        this.emitRequestDebug();
+      },
+    });
+    for (const [provider, key] of Object.entries(this.apiKeys)) {
+      if (!key) continue;
+      try {
+        await runtime.setRuntimeApiKey(provider, key);
+      } catch {
+        /* 渠道已被删除时忽略 */
+      }
+    }
+    return runtime;
+  }
+
+  private async createServices(modelRuntime: ModelRuntime, workspace = this.opts.workspace, memory = this.memory): Promise<AgentSessionServices> {
+    const memoryBlock = await loadMemoryBlock(memory);
+    return createAgentSessionServices({
+      cwd: workspace,
+      agentDir: this.opts.agentDir,
+      modelRuntime,
+      // M0 固定不信任项目：`.pi/*` 里的扩展与技能一律不加载
+      settingsManager: SettingsManager.create(workspace, this.opts.agentDir, {
+        projectTrusted: false,
+      }),
+      resourceLoaderOptions: {
+        noSkills: true,
+        additionalSkillPaths: [path.join(workspace, WORKSPACE_AGENT_DIR, "skills")],
+        skillsOverride: (result) => {
+          const global = loadSkillsFromDir({ dir: path.join(this.opts.agentDir, SKILL_DIR_NAME), source: "global" });
+          const workspaceNames = new Set(result.skills.map((skill) => skill.name));
+          return {
+            skills: [...result.skills, ...global.skills.filter((skill) =>
+              !workspaceNames.has(skill.name) && (this.enabledGlobalSkills === null || this.enabledGlobalSkills.has(skill.name)))],
+            diagnostics: [...result.diagnostics, ...global.diagnostics],
+          };
+        },
+        appendSystemPrompt: memoryBlock ? [memoryBlock] : [],
+        extensionFactories: [
+          approvalExtension(
+            (req) => this.askApproval(req),
+            workspace,
+            this.sessionAllowed,
+          ),
+        ],
+      },
+    });
+  }
+
+  /**
+   * 渠道配置变了要重建 runtime —— pi 只在 create 时读 models.json，
+   * 删除渠道靠 unregisterProvider 清不掉已加载的配置层，重建才是彻底的办法。
+   * 会话历史在 JSONL 里，按原路径重开即可无损恢复。
+   */
+  private async rebuildRuntime(): Promise<void> {
+    if (this.session?.isStreaming) {
+      throw new Error("本轮还在生成，等结束后再改渠道配置");
+    }
+    const sessionPath = this.session?.sessionFile ?? this.history?.getSessionFile();
+    this.sessionAllowed.clear();
+    this.cancelApprovals();
+    this.unsub?.();
+    this.session?.dispose();
+    this.session = undefined;
+
+    this.customProviders = (await readModelsConfig(this.opts.agentDir)).providers;
+    this.modelRuntime = await this.createRuntime();
+    this.services = await this.createServices(this.modelRuntime);
+
+    const configError = this.modelRuntime.getError();
+    if (configError) {
+      this.push({
+        kind: "error",
+        code: "E_CONFIG",
+        message: `模型配置有问题：${configError}`,
+        retryable: false,
+      });
+    }
+
+    // 删掉最后一个渠道后可能一个可用模型都不剩，这时不能去开会话，
+    // 否则 openSession 会抛错、把整个「删除」操作变成失败
+    const available = await this.availableModelObjects();
+    if (available.length > 0) {
+      await this.openSession(sessionPath);
+    } else {
+      this.push({
+        kind: "error",
+        code: "E_NO_CREDENTIAL",
+        message: "还没有可用的模型凭据，请先在设置里填入 API Key。",
+        retryable: false,
+      });
+      this.push({ kind: "session_state", state: this.snapshot() });
+    }
+
+    await this.emitModels();
+    await this.emitProviders();
+  }
+
+  async handle(cmd: Command): Promise<unknown> {
+    // Session/workspace changes and prompts must observe one consistent cwd.
+    const operation = this.commandQueue.then(async () => {
+      const result = await this.handleCommand(cmd);
+      if (cmd.type === "session.open" || cmd.type === "session.create" || cmd.type === "workspace.switch" || cmd.type === "session.delete" || cmd.type === "thinking.set" || cmd.type === "model.set") this.flush();
+      return result;
+    });
+    this.commandQueue = operation.catch(() => {});
+    return operation;
+  }
+
+  private async handleCommand(cmd: Command): Promise<unknown> {
+    switch (cmd.type) {
+      case "bootstrap":
+        return {
+          workspace: this.opts.workspace,
+          state: this.snapshot(),
+          sessions: await this.listSessions(),
+          models: await this.availableModels(),
+          providers: await this.providerList(),
+          requestDebug: this.requestDebug,
+          permissionMode: this.permissionMode,
+        };
+
+      case "debug.get":
+        await this.requestLogFile.flush();
+        return this.requestDebug;
+
+      case "debug.set": {
+        const file = path.join(this.opts.agentDir, "debug-settings.json");
+        const tmp = `${file}.tmp`;
+        await fs.writeFile(tmp, `${JSON.stringify({ enabled: cmd.enabled })}\n`, "utf8");
+        await fs.rename(tmp, file);
+        this.requestDebug.enabled = cmd.enabled;
+        this.emitRequestDebug();
+        return this.requestDebug;
+      }
+
+      case "debug.clear":
+        await this.requestLogFile.clear();
+        this.requestDebug.entries = [];
+        this.requestDebug.writeError = undefined;
+        this.emitRequestDebug();
+        return this.requestDebug;
+
+      case "skill.list":
+        return this.listGlobalSkills();
+
+      case "skill.available":
+        return (this.services?.resourceLoader.getSkills().skills ?? []).map((skill) => ({ name: skill.name, description: skill.description }));
+
+      case "skill.setEnabled":
+        return this.setGlobalSkillEnabled(cmd.name, cmd.enabled);
+
+      case "skill.remove":
+        return this.removeGlobalSkill(cmd.name);
+
+      case "skill.importFromPath":
+        return this.importGlobalSkill(cmd.path);
+
+      case "skill.import":
+        throw new Error("请通过主界面的导入按钮选择 Skill 文件夹");
+
+      case "session.list":
+        return this.listSessions();
+
+      case "session.create":
+        if (cmd.workspace) await this.switchWorkspace(cmd.workspace, false);
+        await this.openSession(undefined);
+        await this.emitSessions();
+        return this.snapshot();
+
+      case "session.open": {
+        const target = (await this.listSessions()).find((item) => path.resolve(item.path) === path.resolve(cmd.path));
+        if (!target) throw new Error("会话不存在或已经删除");
+        await this.switchWorkspace(target.cwd, false);
+        await this.openSession(target.path);
+        await this.emitSessions();
+        return this.snapshot();
+      }
+
+      case "session.delete": {
+        const targetPath = path.resolve(cmd.path);
+        const sessionsDir = path.resolve(this.opts.agentDir, "sessions");
+        const relative = path.relative(sessionsDir, targetPath);
+        if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+          throw new Error("只能删除由应用管理的会话文件");
+        }
+        const session = (await this.listSessions()).find((item) => path.resolve(item.path) === targetPath);
+        if (!session) throw new Error("会话不存在或已经删除");
+        const activePath = this.session?.sessionFile ?? this.history?.getSessionFile();
+        const isActive = !!activePath && path.resolve(activePath) === targetPath;
+        if (isActive && (this.session?.isStreaming || this.session?.isRetrying || this.session?.isCompacting)) {
+          throw new Error("当前对话正在生成或处理，请结束或停止后再删除");
+        }
+
+        // Keep the busy check, unlink and disposal in one turn: no new prompt can
+        // begin writing to the deleted file while an asynchronous unlink yields.
+        unlinkSync(targetPath);
+        if (isActive) {
+          this.sessionAllowed.clear();
+          this.cancelApprovals();
+          this.unsub?.();
+          this.unsub = undefined;
+          this.session?.dispose();
+          this.session = undefined;
+          this.history = undefined;
+          const available = await this.availableModelObjects();
+          if (available.length) await this.openSession(undefined);
+          else this.push({ kind: "session_state", state: this.snapshot() });
+        }
+        await this.emitSessions();
+        return { deleted: true, active: isActive, state: this.snapshot() };
+      }
+
+      case "session.rename": {
+        this.requireSession().setSessionName(cmd.name);
+        this.push({ kind: "session_state", state: this.snapshot() });
+        await this.emitSessions();
+        return this.snapshot();
+      }
+
+      case "prompt.send": {
+        const session = this.requireSession();
+        // 不能 await：prompt 要等整轮跑完才 resolve，会把 IPC 卡住
+        void session
+          .prompt(cmd.text, { streamingBehavior: "followUp", ...(cmd.images?.length ? { images: cmd.images } : {}) })
+          .catch((err: unknown) => this.pushError(err));
+        return { accepted: true };
+      }
+
+      case "prompt.steer": {
+        const session = this.requireSession();
+        return { result: await session.steer(cmd.text) };
+      }
+
+      case "prompt.abort": {
+        this.cancelApprovals();
+        await this.session?.abort();
+        this.push({ kind: "session_state", state: this.snapshot() });
+        return { aborted: true };
+      }
+
+      case "model.list":
+        return this.availableModels();
+
+      case "model.set": {
+        const model = this.modelRuntime?.getModel(cmd.provider, cmd.id);
+        if (!model) throw new Error(`未知模型：${cmd.provider}/${cmd.id}`);
+        // Keep the user's model choice as Pi's default for new sessions.
+        await this.requireSession().setModel(model, { persist: true });
+        this.push({ kind: "session_state", state: this.snapshot() });
+        await this.emitModels();
+        return this.snapshot();
+      }
+
+      case "thinking.set": {
+        const session = this.requireSession();
+        if (!session.getAvailableThinkingLevels().includes(cmd.level)) {
+          throw new Error(session.model?.reasoning
+            ? "当前模型不支持这个思考等级，请选择可用等级。"
+            : "当前模型未启用思考能力，可在「设置 → 模型与渠道」编辑模型。");
+        }
+        session.setThinkingLevel(cmd.level, { persist: true });
+        this.push({ kind: "session_state", state: this.snapshot() });
+        return this.snapshot();
+      }
+
+      case "permission.set": {
+        const file = path.join(this.opts.agentDir, "permissions.json");
+        const tmp = `${file}.tmp`;
+        await fs.writeFile(tmp, `${JSON.stringify({ mode: cmd.mode })}\n`, "utf8");
+        await fs.rename(tmp, file);
+        this.permissionMode = cmd.mode;
+        if (cmd.mode === "full") {
+          for (const requestId of this.pendingApprovals.keys()) this.resolveApproval(requestId, "allow_once");
+        }
+        return { permissionMode: this.permissionMode };
+      }
+
+      case "credential.set": {
+        if (!this.modelRuntime) throw new Error("runtime 尚未初始化");
+        await this.modelRuntime.setRuntimeApiKey(cmd.provider, cmd.key);
+        this.apiKeys[cmd.provider] = cmd.key;
+        if (!this.session) await this.openSession(undefined);
+        await this.emitModels();
+        await this.emitProviders();
+        return { ok: true };
+      }
+
+      case "credential.status":
+        return this.credentialStatus();
+
+      case "provider.list":
+        return this.providerList();
+
+      case "provider.save": {
+        const cfg = await readModelsConfig(this.opts.agentDir);
+        const prev = cfg.providers[cmd.id] ?? {};
+        cfg.providers[cmd.id] = {
+          // 保留用户手写的 headers/compat 等字段，只覆盖我们管的这几项
+          ...prev,
+          name: cmd.name,
+          baseUrl: cmd.baseUrl,
+          api: cmd.api,
+          models: cmd.models.map(normalizeModel),
+        };
+        // Key 不进 models.json：主进程已用 safeStorage 存好，这里只留在内存
+        delete cfg.providers[cmd.id]!.apiKey;
+        await writeModelsConfig(this.opts.agentDir, cfg);
+        if (cmd.apiKey) this.apiKeys[cmd.id] = cmd.apiKey;
+        await this.rebuildRuntime();
+        return this.providerList();
+      }
+
+      case "provider.remove": {
+        const cfg = await readModelsConfig(this.opts.agentDir);
+        if (!cfg.providers[cmd.id]) throw new Error(`没有这个自定义渠道：${cmd.id}`);
+        delete cfg.providers[cmd.id];
+        await writeModelsConfig(this.opts.agentDir, cfg);
+        delete this.apiKeys[cmd.id];
+        await this.rebuildRuntime();
+        return this.providerList();
+      }
+
+      case "provider.probe":
+        return this.probe(cmd.baseUrl, cmd.api, cmd.apiKey);
+
+      case "approval.resolve":
+        this.resolveApproval(cmd.requestId, cmd.decision);
+        return { ok: true };
+
+      case "workspace.pick":
+        // 切工作区由主进程处理（要弹目录选择框），worker 侧不会收到
+        return { ok: true };
+
+      case "workspace.switch":
+        await this.switchWorkspace(cmd.path);
+        return this.snapshot();
+
+      default:
+        throw new Error(`未实现的命令：${(cmd as Command).type}`);
+    }
+  }
+
+  resolveApproval(requestId: string, decision: "allow_once" | "allow_session" | "deny"): void {
+    const resolver = this.pendingApprovals.get(requestId);
+    if (!resolver) return;
+    this.pendingApprovals.delete(requestId);
+    if (decision === "allow_session") {
+      const req = this.lastRequest.get(requestId);
+      if (req && canReuseApproval(req.toolName, req.risk)) this.sessionAllowed.add(req.key);
+    }
+    this.lastRequest.delete(requestId);
+    resolver(decision !== "deny");
+  }
+
+  private lastRequest = new Map<string, { key: string; toolName: string; risk: ApprovalRequest["risk"] }>();
+
+  private cancelApprovals(): void {
+    for (const resolve of this.pendingApprovals.values()) resolve(false);
+    this.pendingApprovals.clear();
+    this.lastRequest.clear();
+  }
+
+  private askApproval(req: ApprovalRequest): Promise<boolean> {
+    if (this.permissionMode === "full") return Promise.resolve(true);
+    const requestId = randomUUID();
+    this.lastRequest.set(requestId, {
+      key: approvalKey(req.toolName, req.args),
+      toolName: req.toolName,
+      risk: req.risk,
+    });
+    return new Promise<boolean>((resolve) => {
+      this.pendingApprovals.set(requestId, resolve);
+      this.push({ kind: "approval_request", requestId, ...req });
+    });
+  }
+
+  private async openSession(sessionPath?: string): Promise<void> {
+    const services = this.services;
+    if (!services) throw new Error("services 尚未初始化");
+
+    const sessionsDir = path.join(this.opts.agentDir, "sessions");
+    const sessionManager = sessionPath
+      ? SessionManager.open(sessionPath)
+      : SessionManager.create(this.opts.workspace, sessionsDir);
+
+    const available = await this.availableModelObjects();
+    // Session grants must not survive switching or reopening a session.
+    this.sessionAllowed.clear();
+    this.cancelApprovals();
+    await this.session?.abort();
+    this.unsub?.();
+    this.session?.dispose();
+    this.session = undefined;
+    this.history = undefined;
+
+    if (!available.length) {
+      this.history = sessionManager;
+      this.push({ kind: "session_state", state: this.snapshot() });
+      return;
+    }
+
+    const { session } = await createAgentSessionFromServices({
+      services,
+      sessionManager,
+      customTools: [memoryTool(this.memory, () => void this.reloadMemory())],
+    });
+
+    await session.bindExtensions({});
+    this.session = session;
+    this.unsub = session.subscribe((e) => this.onEvent(e));
+    this.push({ kind: "session_state", state: this.snapshot() });
+  }
+
+  private async switchWorkspace(dir: string, open = true): Promise<void> {
+    const target = path.resolve(dir);
+    if (target === this.opts.workspace) return;
+    const info = await fs.stat(target);
+    if (!info.isDirectory()) throw new Error("工作区必须是文件夹");
+    const memory = { ...this.memory, workspaceFile: await this.prepareWorkspaceResources(target) };
+    const services = await this.createServices(this.modelRuntime!, target, memory);
+    this.cancelApprovals();
+    await this.session?.abort();
+    this.sessionAllowed.clear();
+    this.unsub?.();
+    this.unsub = undefined;
+    this.session?.dispose();
+    this.session = undefined;
+    this.history = undefined;
+    this.opts.workspace = target;
+    this.memory = memory;
+    this.services = services;
+    if (open) {
+      const recent = (await this.listSessions()).find((item) => path.resolve(item.cwd) === target);
+      await this.openSession(recent?.path);
+    }
+  }
+
+  /** Create workspace-local resources and migrate older app-data memory once. */
+  private async prepareWorkspaceResources(workspace: string): Promise<string> {
+    const memoryDir = path.join(workspace, WORKSPACE_AGENT_DIR);
+    const memoryFile = path.join(memoryDir, "MEMORY.md");
+    await fs.mkdir(path.join(memoryDir, "skills"), { recursive: true });
+
+    const legacyFile = path.join(this.opts.agentDir, "..", "memory", hashDir(workspace), "MEMORY.md");
+    try {
+      await fs.access(memoryFile);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      try {
+        await fs.copyFile(legacyFile, memoryFile, fsConstants.COPYFILE_EXCL);
+      } catch (copyError) {
+        if ((copyError as NodeJS.ErrnoException).code !== "ENOENT" && (copyError as NodeJS.ErrnoException).code !== "EEXIST") throw copyError;
+      }
+    }
+    return memoryFile;
+  }
+
+  private async readEnabledGlobalSkills(): Promise<Set<string> | null> {
+    try {
+      const saved = JSON.parse(await fs.readFile(path.join(this.opts.agentDir, "skills-settings.json"), "utf8"));
+      return new Set(Array.isArray(saved?.enabled) ? saved.enabled.filter((name: unknown): name is string => typeof name === "string") : []);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
+  private listGlobalSkills() {
+    const root = path.join(this.opts.agentDir, SKILL_DIR_NAME);
+    const result = loadSkillsFromDir({ dir: root, source: "global" });
+    return {
+      skills: result.skills.map((skill) => ({
+        name: skill.name,
+        description: skill.description,
+        path: skill.filePath,
+        enabled: this.enabledGlobalSkills === null || this.enabledGlobalSkills.has(skill.name),
+      })),
+      diagnostics: result.diagnostics.map((diagnostic) => diagnostic.message),
+      directory: root,
+    };
+  }
+
+  private async saveEnabledGlobalSkills(): Promise<void> {
+    const file = path.join(this.opts.agentDir, "skills-settings.json");
+    const temporary = `${file}.tmp`;
+    await fs.writeFile(temporary, `${JSON.stringify({ enabled: [...(this.enabledGlobalSkills ?? [])].sort() })}\n`, { mode: 0o600 });
+    await fs.rename(temporary, file);
+  }
+
+  private async setGlobalSkillEnabled(name: string, enabled: boolean) {
+    this.assertSkillsEditable();
+    const skills = loadSkillsFromDir({ dir: path.join(this.opts.agentDir, SKILL_DIR_NAME), source: "global" }).skills;
+    const skill = skills.find((candidate) => candidate.name === name);
+    if (!skill) throw new Error("找不到这个 Skill");
+    if (this.enabledGlobalSkills === null) this.enabledGlobalSkills = new Set(skills.map((candidate) => candidate.name));
+    if (enabled) this.enabledGlobalSkills.add(name); else this.enabledGlobalSkills.delete(name);
+    await this.saveEnabledGlobalSkills();
+    await this.reloadSkillResources();
+    return this.listGlobalSkills();
+  }
+
+  private async importGlobalSkill(source: string) {
+    this.assertSkillsEditable();
+    const sourceDir = await fs.realpath(source);
+    const sourceStat = await fs.stat(sourceDir);
+    if (!sourceStat.isDirectory()) throw new Error("选择的路径不是文件夹");
+    const sourceSkillFile = path.join(sourceDir, "SKILL.md");
+    const parsed = loadSkillsFromDir({ dir: sourceDir, source: "import" });
+    const skill = parsed.skills.find((candidate) => path.resolve(candidate.filePath) === path.resolve(sourceSkillFile));
+    if (!skill) throw new Error("所选文件夹根目录需要包含有效的 SKILL.md");
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skill.name)) throw new Error("Skill 名称需要使用小写字母、数字和连字符");
+    const root = path.resolve(this.opts.agentDir, SKILL_DIR_NAME);
+    const destination = path.join(root, skill.name);
+    try {
+      await fs.access(destination);
+      throw new Error(`已经导入名为 ${skill.name} 的 Skill`);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    await fs.cp(sourceDir, destination, { recursive: true, errorOnExist: true, force: false });
+    const skills = loadSkillsFromDir({ dir: root, source: "global" }).skills;
+    this.enabledGlobalSkills = new Set([...(this.enabledGlobalSkills ?? skills.map((candidate) => candidate.name)), skill.name]);
+    await this.saveEnabledGlobalSkills();
+    await this.reloadSkillResources();
+    return this.listGlobalSkills();
+  }
+
+  private async removeGlobalSkill(name: string) {
+    this.assertSkillsEditable();
+    const root = path.resolve(this.opts.agentDir, SKILL_DIR_NAME);
+    const skill = loadSkillsFromDir({ dir: root, source: "global" }).skills.find((candidate) => candidate.name === name);
+    if (!skill) throw new Error("找不到这个 Skill");
+    const baseDir = path.resolve(skill.baseDir);
+    if (path.dirname(baseDir) !== root) throw new Error("只能移除直接导入的 Skill 文件夹");
+    await fs.rm(baseDir, { recursive: true, force: false });
+    this.enabledGlobalSkills?.delete(name);
+    if (this.enabledGlobalSkills !== null) await this.saveEnabledGlobalSkills();
+    await this.reloadSkillResources();
+    return this.listGlobalSkills();
+  }
+
+  private async reloadSkillResources(): Promise<void> {
+    if (this.session) {
+      await this.session.reload();
+      this.push({ kind: "session_state", state: this.snapshot() });
+    } else await this.services?.resourceLoader.reload();
+  }
+
+  private assertSkillsEditable(): void {
+    if (this.session?.isStreaming || this.session?.isCompacting) throw new Error("请等待当前任务结束或停止后，再更改 Skills");
+  }
+
+  /** 记忆写入后重建 services，让新的记忆块进入 system prompt */
+  private async reloadMemory(): Promise<void> {
+    if (!this.session) return;
+    try {
+      await this.session.reload();
+      this.push({ kind: "session_state", state: this.snapshot() });
+    } catch {
+      /* reload 失败不影响主流程，下次新建会话时生效 */
+    }
+  }
+
+  private onEvent(e: AgentSessionEvent): void {
+    switch (e.type) {
+      case "auto_retry_start":
+        this.push({
+          kind: "retry",
+          attempt: e.attempt,
+          maxAttempts: e.maxAttempts,
+          delayMs: e.delayMs,
+          message: e.errorMessage,
+        });
+        return;
+      case "compaction_start":
+        this.push({ kind: "compaction", phase: "start", reason: e.reason });
+        return;
+      case "compaction_end":
+        this.push({ kind: "compaction", phase: "end", ok: !!e.result, reason: e.reason });
+        return;
+      case "agent_settled":
+        this.push({ kind: "agent", payload: e as any });
+        this.push({ kind: "session_state", state: this.snapshot() });
+        // 首轮结束后会话标题才有内容，这里补一次列表刷新，否则侧栏一直显示「没有历史会话」
+        void this.emitSessions();
+        return;
+      default:
+        this.push({ kind: "agent", payload: e as any });
+    }
+  }
+
+  private snapshot(): SessionSnapshot {
+    const s = this.session;
+    if (!s) {
+      return {
+        sessionId: this.history?.getSessionId() ?? "",
+        sessionPath: this.history?.getSessionFile(),
+        title: this.history?.getSessionName(),
+        workspace: this.opts.workspace,
+        messages: this.history?.buildSessionContext().messages ?? [],
+        thinkingLevel: "off",
+        availableThinkingLevels: [],
+        isStreaming: false,
+        usage: EMPTY_USAGE,
+      };
+    }
+    let usage = EMPTY_USAGE;
+    try {
+      const stats = s.getSessionStats();
+      // contextUsage 在压缩后、下一次响应前是 null，退回用累计 token 粗估，避免长期显示 0%
+      const window = s.model?.contextWindow ?? 0;
+      const ctxTokens = stats.contextUsage?.tokens ?? stats.tokens.total;
+      const percent =
+        stats.contextUsage?.percent ??
+        (window > 0 && ctxTokens > 0 ? Math.min(100, (ctxTokens / window) * 100) : 0);
+      usage = {
+        input: stats.tokens.input,
+        output: stats.tokens.output,
+        total: stats.tokens.total,
+        cost: stats.cost,
+        contextPercent: percent,
+      };
+    } catch {
+      /* 统计失败不影响主流程 */
+    }
+    return {
+      workspace: this.opts.workspace,
+      messages: s.messages,
+      sessionId: s.sessionId,
+      sessionPath: s.sessionFile,
+      title: s.sessionName,
+      model: s.model
+        ? { provider: s.model.provider, id: s.model.id, name: s.model.name ?? s.model.id }
+        : undefined,
+      thinkingLevel: s.thinkingLevel as ThinkingLevel,
+      availableThinkingLevels: s.getAvailableThinkingLevels().filter(
+        (level): level is ThinkingLevel => ["off", "low", "medium", "high"].includes(level),
+      ),
+      isStreaming: s.isStreaming,
+      usage,
+    };
+  }
+
+  private requireSession(): AgentSession {
+    if (!this.session) throw new Error("没有活动会话，请先配置模型凭据");
+    return this.session;
+  }
+
+  /** 真正可用于建会话的模型对象（带 api/baseUrl 等运行时字段） */
+  private async availableModelObjects() {
+    if (!this.modelRuntime) return [];
+    try {
+      return [...(await this.modelRuntime.getAvailable())];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * 只返回「当前凭据下真正可用」的模型。
+   * pi 的模型目录有 1700+ 条，全量过 IPC 既慢又没意义；不可用模型对 UI 无用。
+   */
+  private async availableModels(): Promise<ModelInfo[]> {
+    if (!this.modelRuntime) return [];
+    let avail: readonly { provider: string; id: string; name?: string; contextWindow?: number; reasoning?: boolean }[] = [];
+    try {
+      avail = await this.modelRuntime.getAvailable();
+    } catch {
+      return [];
+    }
+    return avail.map((m) => ({
+      provider: m.provider,
+      id: m.id,
+      name: m.name ?? m.id,
+      contextWindow: m.contextWindow ?? 0,
+      reasoning: !!m.reasoning,
+      available: true,
+    }));
+  }
+
+  private async listSessions(): Promise<SessionSummary[]> {
+    const dir = path.join(this.opts.agentDir, "sessions");
+    try {
+      const infos = await SessionManager.listAll(dir);
+      return infos
+        .map((i) => ({
+          path: i.path,
+          id: i.id,
+          title: i.name || firstLine(i.firstMessage) || "未命名会话",
+          cwd: i.cwd,
+          updatedAt: i.modified.getTime(),
+          messageCount: i.messageCount,
+        }))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    } catch {
+      return [];
+    }
+  }
+
+  private async emitSessions(): Promise<void> {
+    this.push({ kind: "sessions_changed", sessions: await this.listSessions() });
+  }
+
+  private async emitProviders(): Promise<void> {
+    this.push({ kind: "providers", providers: await this.providerList() });
+  }
+
+  /** 内置渠道 + models.json 里的自建渠道，自建排前面（设置页按这个顺序渲染） */
+  private async providerList(): Promise<ProviderInfo[]> {
+    const runtime = this.modelRuntime;
+    if (!runtime) return [];
+    const availableProviders = new Set((await this.availableModelObjects()).map((m) => m.provider));
+
+    return runtime
+      .getProviders()
+      .map((p) => {
+        const custom = Object.prototype.hasOwnProperty.call(this.customProviders, p.id);
+        const stored = this.customProviders[p.id];
+        const available = availableProviders.has(p.id);
+        return {
+          id: p.id,
+          name: stored?.name ?? p.name ?? p.id,
+          baseUrl: stored?.baseUrl ?? p.baseUrl,
+          api: stored?.api,
+          custom,
+          modelCount: runtime.getModels(p.id).length,
+          available,
+          hasKey: Boolean(this.apiKeys[p.id]) || available,
+        };
+      })
+      .filter((p) => p.custom || p.modelCount > 0)
+      .sort((a, b) => Number(b.custom) - Number(a.custom) || a.id.localeCompare(b.id));
+  }
+
+  private async probe(baseUrl: string, api: string, apiKey?: string): Promise<ProbeResult> {
+    return probeModels({ baseUrl, api, apiKey: apiKey?.trim() || undefined });
+  }
+
+  private async emitModels(): Promise<void> {
+    const current = this.session?.model;
+    this.push({
+      kind: "models",
+      models: await this.availableModels(),
+      current: current ? `${current.provider}/${current.id}` : undefined,
+    });
+  }
+
+  /** 哪些 provider 已有可用凭据（由可用模型反推，比读 auth.json 可靠） */
+  private credentialStatus(): Record<string, boolean> {
+    const out: Record<string, boolean> = {};
+    for (const m of this.modelRuntime?.getAvailableSnapshot() ?? []) out[m.provider] = true;
+    return out;
+  }
+
+  private pushError(err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    const rateLimited = /rate.?limit|429|overloaded|503/i.test(message);
+    this.push({
+      kind: "error",
+      code: rateLimited ? "E_RATE_LIMIT" : "E_UNKNOWN",
+      message,
+      retryable: rateLimited,
+    });
+  }
+
+  private emitRequestDebug(): void {
+    this.push({ kind: "request_debug", state: { ...this.requestDebug } });
+  }
+
+  private push(event: RuntimeEvent): void {
+    const envelope: Envelope = {
+      seq: ++this.seq,
+      sessionId: this.session?.sessionId ?? "",
+      ts: Date.now(),
+      event,
+    };
+    this.queue.push(envelope);
+    if (!this.flushTimer) {
+      // 16ms 合批：token 增量可达 100/s，逐条过 IPC 会把渲染进程打满
+      this.flushTimer = setTimeout(() => this.flush(), 16);
+    }
+  }
+
+  private flush(): void {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    const batch = this.queue;
+    this.queue = [];
+    for (const envelope of batch) {
+      this.opts.send({ kind: "event", envelope });
+    }
+  }
+}
+
+function firstLine(text: string): string {
+  return (text ?? "").split("\n")[0]?.trim().slice(0, 60) ?? "";
+}
+
+function hashDir(cwd: string): string {
+  let h = 0;
+  for (let i = 0; i < cwd.length; i++) h = (Math.imul(31, h) + cwd.charCodeAt(i)) | 0;
+  return `ws-${Math.abs(h).toString(36)}`;
+}

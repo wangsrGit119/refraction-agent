@@ -1,0 +1,72 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { app, BrowserWindow, nativeImage } from "electron";
+import { registerIpc } from "./ipc.js";
+import { Store } from "./store.js";
+import { resolveWorkerPath, Supervisor } from "./supervisor.js";
+import { createWindow } from "./window.js";
+
+const dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// Keep existing provider credentials and workspace settings in the original
+// app-data folder after changing the visible application name.
+if (app.isPackaged) app.setPath("userData", path.join(app.getPath("appData"), "refraction-agent"));
+
+const store = new Store();
+let supervisor: Supervisor | null = null;
+let win: BrowserWindow | null = null;
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    await store.load();
+    app.setName(store.agentName);
+
+    // REFRACTION_AGENT_DIR / REFRACTION_AGENT_WORKSPACE 用于端到端测试与多套配置隔离，
+    // 平时留空即走 userData 与设置里选的工作区。
+    const agentDir = process.env["REFRACTION_AGENT_DIR"] ?? path.join(app.getPath("userData"), "pi");
+    const workspace = process.env["REFRACTION_AGENT_WORKSPACE"] ?? store.workspace;
+    store.initializeWorkspaces(workspace);
+
+    supervisor = new Supervisor(resolveWorkerPath(dirname), {
+      // agentDir 指向 userData/pi，隔离于用户全局 ~/.pi
+      agentDir,
+      workspace,
+      apiKeys: store.getCredentials(),
+    });
+
+    supervisor.onEvent((envelope) => {
+      if (win && !win.isDestroyed()) win.webContents.send("refraction-agent:event", envelope);
+    });
+    supervisor.start();
+
+    const defaultIcon = app.isPackaged
+      ? path.join(process.resourcesPath, "agent-icon.png")
+      : path.resolve(dirname, "../../resources/agent-icon.png");
+    const iconPath = store.agentLogoPath && store.agentLogoDataUrl ? store.agentLogoPath : defaultIcon;
+    const icon = nativeImage.createFromPath(iconPath);
+    if (!icon.isEmpty() && app.dock) app.dock.setIcon(icon);
+    win = createWindow(store.agentName, iconPath);
+    win.on("closed", () => {
+      win = null;
+    });
+
+    registerIpc(store, supervisor, () => win);
+  });
+
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") app.quit();
+  });
+
+  app.on("before-quit", () => {
+    supervisor?.dispose();
+  });
+}

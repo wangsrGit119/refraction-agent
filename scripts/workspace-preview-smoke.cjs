@@ -1,0 +1,232 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { app, BrowserWindow } = require("electron");
+const { build } = require("esbuild");
+
+// Exercise the production renderer and real file IPC against temporary workspaces.
+// No user conversations, settings, credentials or Downloads files are accessed.
+let root;
+let win;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const timeout = setTimeout(() => { console.error("Workspace preview test timed out"); app.exit(1); }, 45000);
+
+async function run() {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "refraction-agent-preview-"));
+  const profile = path.join(root, "profile");
+  await fs.mkdir(path.join(profile, "Shared Dictionary", "cache"), { recursive: true });
+  app.setPath("userData", profile);
+  const downloads = path.join(root, "Downloads");
+  const other = path.join(root, "other-workspace");
+  await fs.mkdir(path.join(downloads, "子目录"), { recursive: true });
+  await fs.mkdir(other);
+  await fs.writeFile(path.join(downloads, "下载说明.md"), "本地预览测试");
+  await fs.writeFile(path.join(downloads, "自适应页面.html"), `<!doctype html><html><head><style>html,body{width:1600px;height:1500px}.fixed-content{width:1400px;height:1200px}</style></head><body><main class="fixed-content">宽高自适应测试</main><button id="interactive">运行脚本</button><script>
+    parent.postMessage({type:'preview-ready',origin:location.origin,innerHeight,bodyHeight:document.body.getBoundingClientRect().height},'*');
+    document.querySelector('#interactive').addEventListener('click',()=>parent.postMessage({type:'preview-clicked'},'*'));
+    setTimeout(()=>document.querySelector('#interactive').click(),50);
+  </script></body></html>`);
+  await fs.writeFile(path.join(downloads, "子目录", "子目录文件.txt"), "nested");
+  await fs.writeFile(path.join(other, "其他工作区.txt"), "other");
+  const sourceRoot = path.resolve(__dirname, "..");
+  const ipcBundle = path.join(root, "ipc.cjs");
+  await build({ entryPoints: [path.join(sourceRoot, "src/main/ipc.ts")], outfile: ipcBundle,
+    bundle: true, platform: "node", format: "cjs", external: ["electron"],
+    alias: { "@shared": path.join(sourceRoot, "src/shared") }, logLevel: "silent" });
+  const preload = path.join(root, "preload.cjs");
+  await fs.writeFile(preload, `const {contextBridge,ipcRenderer}=require('electron');
+const eventListeners=new Set();
+contextBridge.exposeInMainWorld('refractionAgent', {
+ invoke: command => ipcRenderer.invoke('refraction-agent:cmd', command),
+ onEvent: callback => { const listener=(_event,data)=>callback(data); eventListeners.add(listener); ipcRenderer.on('refraction-agent:event',listener); return ()=>{eventListeners.delete(listener);ipcRenderer.removeListener('refraction-agent:event',listener);} }
+});
+contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for (const listener of eventListeners) listener(null,envelope); } });`);
+
+  await app.whenReady();
+  win = new BrowserWindow({ width: 1280, height: 840, show: false,
+    webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  const failures = [];
+  win.webContents.on("render-process-gone", (_event, details) => failures.push(details.reason));
+  const workspaces = [downloads, other].map((dir, index) => ({ path: dir, name: path.basename(dir), isDefault: !index }));
+  const usage = { input: 0, output: 0, total: 0, cost: 0, contextPercent: 0 };
+  const columns = Array.from({ length: 36 }, (_, index) => `列${index}`);
+  const table = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |\n| ${columns.map(() => "测试内容").join(" | ")} |`;
+  const messages = [{ role: "assistant", timestamp: 1, content: [{ type: "text", text: `${table}\n\n[下载说明](下载说明.md)\n\n\`\`\`text\n${"long-code-".repeat(200)}\n\`\`\`` }] }];
+  let seq = 0;
+  let slowLists = false;
+  const requests = [];
+  const snapshot = (dir, history = true) => ({ workspace: dir, sessionId: dir, sessionPath: `${dir}/session.jsonl`,
+    title: dir === downloads ? "下载目录对话" : "其他对话", messages: history && dir === downloads ? messages : [],
+    thinkingLevel: "off", availableThinkingLevels: ["off"], isStreaming: false, usage });
+  const store = { workspace: downloads, defaultWorkspace: downloads, workspacePaths: [downloads, other],
+    agentName: "预览回归测试", agentLogoDataUrl: null,
+    getCredentials: () => ({}), rememberWorkspaces: () => {},
+    setWorkspace: (dir) => { store.workspace = dir; } };
+  const supervisor = { setWorkspace: () => {}, request: async (command) => {
+    if (command.type === "bootstrap") return { workspace: downloads, state: snapshot(downloads, false), sessions: [], models: [], providers: [], credentials: [], permissionMode: "default" };
+    if (command.type === "session.list") return [];
+    if (command.type === "workspace.switch") {
+      const state = snapshot(command.path);
+      // The real worker flushes session_state before its command reply. Make that
+      // ordering deterministic, keeping the main-process workspace old until ack.
+      win.webContents.send("refraction-agent:event", { seq: ++seq, sessionId: state.sessionId, ts: Date.now(), event: { kind: "session_state", state } });
+      await sleep(120);
+      return state;
+    }
+    throw new Error(`Unexpected test command: ${command.type}`);
+  } };
+  const { registerIpc } = require(ipcBundle);
+  registerIpc(store, supervisor, () => win);
+  const { ipcMain } = require("electron");
+  const handle = ipcMain._invokeHandlers.get("refraction-agent:cmd");
+  ipcMain.removeHandler("refraction-agent:cmd");
+  ipcMain.handle("refraction-agent:cmd", async (event, command) => {
+    if (command.type === "workspace.files.list") {
+      requests.push({ workspace: store.workspace, path: command.path });
+      if (slowLists) { slowLists = false; await sleep(300); return { entries: [{ name: "过期目录结果.txt", path: "stale.txt", kind: "file", size: 1 }] }; }
+    }
+    return handle(event, command);
+  });
+
+  const evaluate = (body, ...args) => win.webContents.executeJavaScript(`(${body})(${args.map((arg) => JSON.stringify(arg)).join(",")})`)
+    .catch((error) => { throw new Error(`Renderer evaluation failed: ${body}`, { cause: error }); });
+  async function waitFor(body, ...args) {
+    for (let i = 0; i < 160; i++) { if (await evaluate(body, ...args)) return; await sleep(25); }
+    throw new Error(`Condition timed out: ${body}\n${await evaluate(() => document.body.innerText)}`);
+  }
+  const panelHas = (name) => Array.from(document.querySelectorAll(".workspace-preview-entry")).some((entry) => entry.textContent.includes(name));
+  const clickEntry = (name) => Array.from(document.querySelectorAll(".workspace-preview-entry")).find((entry) => entry.textContent.includes(name))?.click();
+  async function switchTo(dir, expected) {
+    const before = requests.length;
+    await evaluate((dir) => document.querySelector(`.workspace-group-label[title="${dir}"]`).click(), dir);
+    await waitFor((dir) => document.querySelector(".workspace-preview-path")?.textContent === dir && !document.querySelector(".workspace-group-label[disabled]"), dir);
+    await waitFor(panelHas, expected);
+    assert.ok(requests.length > before, "Switching must reload the directory");
+    assert.deepEqual(requests.slice(before), [{ workspace: dir, path: "." }], "Read the target root only after the workspace switch is committed");
+  }
+  async function assertVisible() {
+    const bounds = await evaluate(() => {
+      const panel = document.querySelector(".workspace-preview").getBoundingClientRect();
+      return { left: panel.left, right: panel.right, width: panel.width, viewport: window.innerWidth };
+    });
+    assert.ok(bounds.left >= 0 && bounds.width >= 279 && bounds.right <= bounds.viewport + 1, `Panel must fit inside the window: ${JSON.stringify(bounds)}`);
+  }
+
+  await win.loadFile(path.join(sourceRoot, "out/renderer/index.html"));
+  await waitFor(panelHas, "下载说明.md");
+  const emitAgent = async (seq, payload) => evaluate((seq, payload) => window.refractionAgentTest.emit({ seq, sessionId: "streaming-file-test", ts: Date.now(), event: { kind: "agent", payload } }), seq, payload);
+  await emitAgent(1, { type: "agent_start" });
+  const assistantTimestamp = Date.now();
+  await emitAgent(2, { type: "message_end", message: { id: "streamed-user", role: "user", timestamp: assistantTimestamp - 1, content: [{ type: "text", text: "请生成一个贪吃蛇游戏。" }] } });
+  const assistantText = { type: "text", text: "现在开始写入贪吃蛇游戏。" };
+  const firstDraft = { type: "toolCall", id: "streamed-write", name: "write", arguments: { path: "snake.html", content: "<!doctype html>\n<html>" } };
+  await emitAgent(3, { type: "message_update", message: { id: "streamed-assistant", role: "assistant", timestamp: assistantTimestamp, content: [firstDraft] }, assistantMessageEvent: { type: "toolcall_delta" } });
+  await waitFor(() => document.querySelector(".tool.preparing .tool-summary")?.textContent.includes("snake.html"));
+  assert.equal(await evaluate(() => {
+    const user = Array.from(document.querySelectorAll(".msg.user")).find((node) => node.textContent.includes("请生成一个贪吃蛇游戏。"));
+    const tool = document.querySelector(".tool");
+    return !!user && !!tool && !!(user.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }), true, "A tool card received before the first text token must follow its user turn");
+  await emitAgent(4, { type: "message_update", message: { id: "streamed-assistant", role: "assistant", timestamp: assistantTimestamp, content: [assistantText, firstDraft] }, assistantMessageEvent: { type: "text_delta" } });
+  const assertToolUnderAssistant = () => evaluate(() => {
+    const assistant = Array.from(document.querySelectorAll(".msg.assistant")).find((node) => node.textContent.includes("现在开始写入贪吃蛇游戏。"));
+    const tool = document.querySelector(".tool");
+    return !!assistant && !!tool && !!(assistant.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  assert.equal(await assertToolUnderAssistant(), true, "Streaming write card must stay below its assistant reply");
+  const finalDraft = { ...firstDraft, arguments: { path: "snake.html", content: "<!doctype html>\n<html>\n<body>" } };
+  await emitAgent(5, { type: "message_update", message: { id: "streamed-assistant", role: "assistant", timestamp: assistantTimestamp, content: [assistantText, finalDraft] }, assistantMessageEvent: { type: "toolcall_delta" } });
+  assert.equal(await evaluate(() => document.querySelector(".tool.preparing .tool-file-progress")?.textContent.replace(/\s+/g, " ").trim()), "正在生成内容约 3 行");
+  assert.match(await evaluate(() => document.querySelector(".tool.preparing .tool-live-code")?.textContent), /<body>/);
+  await emitAgent(6, { type: "tool_execution_start", toolCallId: "streamed-write", toolName: "write", args: finalDraft.arguments });
+  await waitFor(() => document.querySelector(".tool.running .tool-summary")?.textContent.includes("正在写入文件"));
+  await emitAgent(7, { type: "tool_execution_end", toolCallId: "streamed-write", toolName: "write", result: { content: [{ type: "text", text: "Successfully wrote to snake.html" }] }, isError: false });
+  await waitFor(() => document.querySelector(".chat-file-changes")?.textContent.includes("snake.html"));
+  await emitAgent(8, { type: "message_end", message: { id: "streamed-assistant", role: "assistant", timestamp: assistantTimestamp, content: [assistantText, finalDraft] } });
+  await waitFor(() => document.querySelector(".msg.assistant")?.textContent.includes("现在开始写入贪吃蛇游戏。"));
+  assert.equal(await assertToolUnderAssistant(), true, "Write card must keep its position after the assistant reply is settled");
+  assert.match(await evaluate(() => document.querySelector(".chat-file-changes")?.textContent.replace(/\s+/g, " ").trim()), /snake\.html.*写入 · 3 行/);
+  await emitAgent(9, { type: "agent_settled", aborted: false });
+  await evaluate(clickEntry, "子目录");
+  await waitFor(panelHas, "子目录文件.txt");
+  await switchTo(other, "其他工作区.txt");
+  await switchTo(downloads, "下载说明.md");
+  await assertVisible();
+  const initialPreviewWidth = 360;
+  assert.equal(await evaluate(() => Number(document.querySelector(".workspace-preview").getBoundingClientRect().width)), initialPreviewWidth);
+  await evaluate(() => {
+    const separator = document.querySelector('[aria-label="调整文件预览面板宽度"]');
+    const bounds = separator.getBoundingClientRect();
+    const x = bounds.left + bounds.width / 2;
+    separator.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 9, clientX: x }));
+  });
+  await sleep(50);
+  await evaluate(() => window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 9, clientX: document.querySelector(".workspace-preview").getBoundingClientRect().left - 110 })));
+  await evaluate(() => window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 9 })));
+  await waitFor((expected) => Math.round(document.querySelector(".workspace-preview").getBoundingClientRect().width) === expected, initialPreviewWidth + 110);
+  assert.equal(await evaluate(() => localStorage.getItem("refraction-agent.workspacePreviewWidth")), String(initialPreviewWidth + 110));
+  await evaluate(() => {
+    window.__htmlPreviewMessages = [];
+    window.addEventListener("message", (event) => {
+      if (event.source === document.querySelector("#workspace-html-preview")?.contentWindow) window.__htmlPreviewMessages.push({ origin: event.origin, data: event.data });
+    });
+  });
+  await evaluate(clickEntry, "自适应页面.html");
+  await waitFor(() => !!document.querySelector("#workspace-html-preview"));
+  await waitFor(() => window.__htmlPreviewMessages?.some((message) => message.data?.type === "preview-clicked"));
+  const htmlBounds = await evaluate(() => {
+    const iframe = document.querySelector("#workspace-html-preview");
+    const content = document.querySelector(".workspace-preview-content");
+    const ready = window.__htmlPreviewMessages.find((message) => message.data?.type === "preview-ready");
+    const clicked = window.__htmlPreviewMessages.find((message) => message.data?.type === "preview-clicked");
+    return { iframeWidth: iframe.clientWidth, iframeHeight: iframe.clientHeight,
+      contentHeight: content.clientHeight, sandbox: iframe.getAttribute("sandbox"),
+      readyOrigin: ready?.origin, documentOrigin: ready?.data.origin,
+      documentHeight: ready?.data.bodyHeight, documentViewport: ready?.data.innerHeight,
+      clickedOrigin: clicked?.origin,
+      csp: iframe.srcdoc.match(/default-src 'none'[^\"]+/)?.[0] };
+  });
+  assert.ok(htmlBounds.documentOrigin === "null", `Sandboxed HTML must have an opaque origin: ${JSON.stringify(htmlBounds)}`);
+  assert.ok(htmlBounds.sandbox.includes("allow-scripts") && !htmlBounds.sandbox.includes("allow-same-origin"), `HTML sandbox must allow scripts without same-origin access: ${JSON.stringify(htmlBounds)}`);
+  assert.ok(htmlBounds.csp?.includes("connect-src 'none'"), `Offline HTML must not connect to network resources: ${JSON.stringify(htmlBounds)}`);
+  assert.ok(htmlBounds.clickedOrigin === "null", `Interactive script should run inside the opaque sandbox: ${JSON.stringify(htmlBounds)}`);
+  assert.ok(htmlBounds.iframeHeight >= htmlBounds.contentHeight - 2, `HTML iframe must fill the preview container: ${JSON.stringify(htmlBounds)}`);
+  assert.ok(htmlBounds.documentHeight >= htmlBounds.documentViewport - 2, `HTML document must fill the iframe viewport: ${JSON.stringify(htmlBounds)}`);
+  await evaluate(() => document.querySelector('[aria-label="返回文件列表"]').click());
+  await waitFor(panelHas, "下载说明.md");
+  for (let i = 0; i < 3; i++) {
+    await evaluate(() => document.querySelector(".preview-toggle").click());
+    await waitFor(() => !document.querySelector(".workspace-preview"));
+    await evaluate(() => document.querySelector(".preview-toggle").click());
+    await waitFor(panelHas, "下载说明.md");
+    await assertVisible();
+  }
+  await evaluate(() => document.querySelector(".preview-toggle").click());
+  await waitFor(() => !document.querySelector(".workspace-preview"));
+  await evaluate(() => Array.from(document.querySelectorAll(".markdown a")).find((link) => link.textContent === "下载说明").click());
+  await waitFor(() => document.querySelector(".workspace-preview-file-title")?.textContent.includes("下载说明.md"));
+  await waitFor(() => !document.querySelector(".workspace-preview-content")?.textContent.includes("正在读取"));
+  await assertVisible();
+  await evaluate(() => document.querySelector(".preview-toggle").click());
+  await evaluate(() => document.querySelector(".preview-toggle").click());
+  await waitFor(panelHas, "下载说明.md");
+
+  slowLists = true;
+  await evaluate(() => document.querySelector('[aria-label="刷新文件列表"]').click());
+  await switchTo(other, "其他工作区.txt");
+  await sleep(350);
+  assert.equal(await evaluate(panelHas, "过期目录结果.txt"), false, "Late results from the old workspace must be ignored");
+  await switchTo(downloads, "下载说明.md");
+  win.setSize(920, 620);
+  await sleep(50);
+  await assertVisible();
+  assert.deepEqual(failures, []);
+  console.log("PASS workspace preview and chat progress: nested-folder navigation, repeated workspace switches, file links, streamed write args/line counts, completed file-change summary, HTML sandbox/fit, and 1280/920px layout.");
+}
+
+run().then(() => app.exit(0)).catch((error) => { console.error(error); app.exit(1); }).finally(async () => {
+  clearTimeout(timeout);
+  if (win && !win.isDestroyed()) win.destroy();
+  if (root) await fs.rm(root, { recursive: true, force: true });
+});

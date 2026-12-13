@@ -1,0 +1,29 @@
+# Dependencies and generated builds
+node_modules/
+out/
+dist/
+release/
+
+# TypeScript incremental build cache
+*.tsbuildinfo
+
+# Local environment and editor files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+
+# Local tooling state that may contain personal data
+.workbuddy-ai/
+coverage/
+
+# Local agent data and logs
+*.log
+*.jsonl
+
+# Personal workspace memory is local by default; Skills remain committable.
+/.refraction-agent/MEMORY.md

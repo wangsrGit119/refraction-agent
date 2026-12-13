@@ -1,0 +1,312 @@
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import rehypeSanitize from "rehype-sanitize";
+import { defaultSchema } from "rehype-sanitize";
+import { extractText, useStore, type ChatMessage, type FileChange, type ToolState } from "../store";
+import { Icon } from "./Icon";
+
+type Item =
+  | { kind: "msg"; ts: number; message: ChatMessage }
+  | { kind: "tool"; ts: number; tool: ToolState };
+
+const markdownSchema = {
+  ...defaultSchema,
+  protocols: {
+    ...defaultSchema.protocols,
+    href: [...(defaultSchema.protocols?.href ?? []), "file"],
+  },
+};
+
+export function Chat() {
+  const messages = useStore((s) => s.messages);
+  const streaming = useStore((s) => s.streaming);
+  const tools = useStore((s) => s.tools);
+  const fileChanges = useStore((s) => s.fileChanges);
+  const isStreaming = useStore((s) => s.session?.isStreaming ?? false);
+  const retryNotice = useStore((s) => s.retryNotice);
+
+  const items = useMemo<Item[]>(() => {
+    const messagesById = new Map<string, ChatMessage>();
+    for (const m of messages) {
+      // toolResult 由工具卡片承载，避免重复渲染
+      if (m.role === "toolResult") continue;
+      messagesById.set(m.id, m);
+    }
+    // 流式中的回复也参与同一次排序；它落入 messages 后仍使用同一个 id 和时间位置。
+    if (streaming && streaming.role !== "toolResult") messagesById.set(streaming.id, streaming);
+
+    const orderedMessages = [...messagesById.values()].sort((a, b) => a.ts - b.ts);
+    const toolsByMessage = new Map<string, ToolState[]>();
+    const toolsByPendingMessage = new Map<number, ToolState[]>();
+    const unownedTools: ToolState[] = [];
+    for (const tool of Object.values(tools)) {
+      if (tool.messageId && !messagesById.has(tool.messageId) && tool.messageTs !== undefined) {
+        const group = toolsByPendingMessage.get(tool.messageTs) ?? [];
+        group.push(tool);
+        toolsByPendingMessage.set(tool.messageTs, group);
+        continue;
+      }
+      if (!tool.messageId || !messagesById.has(tool.messageId)) {
+        unownedTools.push(tool);
+        continue;
+      }
+      const group = toolsByMessage.get(tool.messageId) ?? [];
+      group.push(tool);
+      toolsByMessage.set(tool.messageId, group);
+    }
+
+    const groups: { ts: number; items: Item[] }[] = [];
+    for (const message of orderedMessages) {
+      const items: Item[] = [{ kind: "msg", ts: message.ts, message }];
+      // 将工具卡片固定在发起它的 assistant 回复下面，避免流式状态切换时按时间戳换位。
+      for (const tool of toolsByMessage.get(message.id) ?? []) {
+        items.push({ kind: "tool", ts: message.ts, tool });
+      }
+      groups.push({ ts: message.ts, items });
+    }
+    // 工具调用可能先于首个文本 token 到达。此时用其 assistant 消息时间占住位置，
+    // 等正文出现后工具卡自然接到该回复下面，不会从用户消息一侧跳过去。
+    for (const [ts, pendingTools] of toolsByPendingMessage) groups.push({
+      ts,
+      items: pendingTools.map((tool) => ({ kind: "tool", ts, tool })),
+    });
+    for (const tool of unownedTools) groups.push({
+      ts: tool.startedAt,
+      items: [{ kind: "tool", ts: tool.startedAt, tool }],
+    });
+    return groups.sort((a, b) => a.ts - b.ts).flatMap((group) => group.items);
+  }, [messages, streaming, tools]);
+
+  const scroller = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+  }, [items.length, streaming, isStreaming, retryNotice, fileChanges, tools]);
+
+  const lastItem = [...items].reverse().find((item) => item.kind === "msg");
+  const lastIsUser = lastItem?.kind === "msg" && lastItem.message.role === "user";
+  // 空 assistant 气泡会在 message_end 后短暂留在末尾，这时不能接着显示「思考中」
+  const lastIsEmptyAssistant =
+    lastItem?.kind === "msg" &&
+    lastItem.message.role === "assistant" &&
+    !extractText(lastItem.message.content).trim();
+  // 一旦真的开始出字，就不该再显示「思考中」了。
+  // 重试期间也必须显示：retryNotice 的唯一渲染处就在这个指示器里，
+  // 若这里把它排除掉，重试的那几秒界面会完全静默——正是「发了没反应」的观感来源。
+  const waiting =
+    isStreaming &&
+    !streaming &&
+    (retryNotice !== null || lastIsUser || lastIsEmptyAssistant);
+  const waitingIndex = waiting ? items.reduce((index, item, current) => item.kind === "msg" ? current + 1 : index, 0) : -1;
+
+  return (
+    <div
+      className="chat"
+      ref={scroller}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      }}
+    >
+      {items.length === 0 && !streaming && !waiting && (
+        <div className="chat-hint">
+          <p>描述一个任务，Agent 会读写文件、执行命令来把它做完。</p>
+          <p className="muted">写操作与命令执行都会先征求你的同意。</p>
+        </div>
+      )}
+
+      {waitingIndex === 0 && <Thinking retry={retryNotice} />}
+      {items.map((item, index) => (
+        <Fragment key={item.kind === "msg" ? item.message.id : item.tool.toolCallId}>
+          {waitingIndex === index && <Thinking retry={retryNotice} />}
+          {item.kind === "msg" ? (
+            <MessageBubble message={item.message} streaming={item.message.id === streaming?.id} />
+          ) : (
+            <ToolCard tool={item.tool} />
+          )}
+        </Fragment>
+      ))}
+
+      {waitingIndex === items.length && waitingIndex !== 0 && <Thinking retry={retryNotice} />}
+      {fileChanges.length > 0 && <FileChanges changes={fileChanges} />}
+    </div>
+  );
+}
+
+/** 首个 token 到达前的占位。模型越慢、渠道越可疑，这个提示越重要 */
+function Thinking({ retry }: { retry: string | null }) {
+  return (
+    <div className="msg assistant thinking">
+      <div className="avatar"><AgentFace /></div>
+      <div className="body">
+        <span className="dots">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="thinking-text">{retry ?? "思考中…"}</span>
+      </div>
+    </div>
+  );
+}
+
+function MessageBubble({ message, streaming }: { message: ChatMessage; streaming?: boolean }) {
+  const isUser = message.role === "user";
+  const text = extractText(message.content);
+  const attachmentNames = message.attachments ?? [];
+  const skillNames = message.skills ?? [];
+  const previewWorkspaceFile = useStore((s) => s.previewWorkspaceFile);
+  const failed = !isUser && (message.stopReason === "error" || message.stopReason === "aborted");
+
+  // 出错时 pi 发的是一条 content 为空的 assistant 消息。
+  // 直接 return null 的话界面上什么都没有，用户只会觉得「发了没反应」。
+  if (!text.trim() && !attachmentNames.length && !skillNames.length && !streaming) {
+    if (failed) {
+      return (
+        <div className="msg assistant failed">
+          <div className="avatar"><AgentFace /></div>
+          <div className="body">
+            <p className="plain">
+              {message.stopReason === "aborted" ? "本轮已中止。" : "这轮没有产出内容（模型调用失败）。"}
+            </p>
+          </div>
+        </div>
+      );
+    }
+    return null;
+  }
+
+  return (
+    <div className={`msg ${isUser ? "user" : "assistant"}`}>
+      <div className="avatar">{isUser ? "你" : <AgentFace />}</div>
+      <div className="body">
+        {isUser ? (
+          <>
+            {text && <p className="plain">{text}</p>}
+            {attachmentNames.length > 0 && (
+              <div className="msg-attachments">
+                {attachmentNames.map((name, index) => (
+                  <span className="msg-attachment" key={`${name}-${index}`} title={name}>
+                    <Icon name="file" size={12} /><span>{name}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+            {skillNames.map((name, index) => (
+              <div className="msg-attachments msg-skills" key={`${name}-${index}`}>
+                <span className="msg-attachment msg-skill" title={`已使用技能：${name}`}>
+                  <Icon name="spark" size={12} /><span>技能：{name}</span>
+                </span>
+              </div>
+            ))}
+          </>
+        ) : (
+          <div className="markdown">
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSchema]]} components={{
+              a: ({ href, children }) => {
+                const external = !!href && /^(https?:|mailto:)/i.test(href);
+                const workspaceFile = !!href && !external && !href.startsWith("#");
+                return <a className={workspaceFile ? "workspace-file-link" : undefined} href={href} target={external ? "_blank" : undefined} rel={external ? "noreferrer" : undefined} onClick={(event) => {
+                  if (!href || href.startsWith("#") || external) return;
+                  event.preventDefault();
+                  let filePath = href;
+                  if (href.startsWith("file://")) {
+                    try { filePath = decodeURIComponent(new URL(href).pathname); } catch { /* Keep the original path for a useful preview error. */ }
+                  } else {
+                    try { filePath = decodeURIComponent(filePath); } catch { /* Keep literal percent sequences as-is. */ }
+                  }
+                  previewWorkspaceFile(filePath.split(/[?#]/, 1)[0]);
+                }}>{children}</a>;
+              },
+            }}>
+              {text}
+            </ReactMarkdown>
+            {streaming && <span className="caret" />}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AgentFace() {
+  const logo = useStore((s) => s.agentLogo);
+  return logo ? <img src={logo} alt="" /> : <Icon name="spark" size={17} />;
+}
+
+function ToolCard({ tool }: { tool: ToolState }) {
+  const [open, setOpen] = useState(() => tool.status === "preparing" || tool.status === "running");
+  const duration = tool.endedAt ? `${((tool.endedAt - tool.startedAt) / 1000).toFixed(1)}s` : "…";
+  const resultText = extractText(tool.result);
+  const details = fileToolDetails(tool);
+  const summary = details ? `${details.path} · ${details.progress}` : summarize(tool.args);
+
+  return (
+    <div className={`tool ${tool.status}`}>
+      <button className="tool-head" onClick={() => setOpen((v) => !v)}>
+        <span className={`status-dot ${tool.status}`} />
+        <span className="tool-name">{tool.toolName}</span>
+        <span className={`tool-summary ${details ? "file-artifact" : ""}`}>{summary}</span>
+        <span className="tool-time">{duration}</span>
+        <span className="chev">{open ? "▾" : "▸"}</span>
+      </button>
+
+      {open && (
+        <div className="tool-body">
+          {details && <div className="tool-file-progress"><strong>{details.progress}</strong><span>{details.count}</span></div>}
+          {details?.preview && <pre className="tool-live-code">{details.preview}</pre>}
+          {!details && <pre className="tool-args">{safeJson(tool.args)}</pre>}
+          {tool.progress && <pre className="tool-out">{tool.progress}</pre>}
+          {resultText && <pre className="tool-out">{resultText.slice(0, 8000)}</pre>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function fileToolDetails(tool: ToolState): { path: string; progress: string; count: string; preview?: string } | null {
+  if (tool.toolName !== "write" && tool.toolName !== "edit") return null;
+  const args = tool.args && typeof tool.args === "object" ? tool.args as Record<string, unknown> : {};
+  const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : "正在确定文件路径…";
+  if (tool.toolName === "write") {
+    const content = typeof args.content === "string" ? args.content : "";
+    const lines = content ? content.split(/\r\n|\r|\n/) : [];
+    if (/(?:\r\n|\r|\n)$/.test(content)) lines.pop();
+    const progress = tool.status === "preparing" ? "正在生成内容" : tool.status === "running" ? "正在写入文件" : tool.status === "error" ? "写入失败" : "已写入文件";
+    return { path, progress, count: `约 ${lines.length} 行`, ...(tool.status === "preparing" || tool.status === "running" ? { preview: lines.slice(-12).join("\n") } : {}) };
+  }
+  const edits = Array.isArray(args.edits) ? args.edits.length : 0;
+  const progress = tool.status === "preparing" ? "正在生成修改" : tool.status === "running" ? "正在应用修改" : tool.status === "error" ? "修改失败" : "已修改文件";
+  return { path, progress, count: `${edits} 处修改` };
+}
+
+function FileChanges({ changes }: { changes: FileChange[] }) {
+  return <section className="chat-file-changes" aria-label="本轮文件变更">
+    <strong>本轮文件变更</strong>
+    {changes.map((change) => <div key={change.path} className="chat-file-change">
+      <Icon name="file" size={14} />
+      <span title={change.path}>{change.path}</span>
+      <small>{change.action === "write" ? `写入 · ${change.lines ?? 0} 行` : `修改 · ${change.edits ?? 0} 处`}</small>
+    </div>)}
+  </section>;
+}
+
+function summarize(args: unknown): string {
+  try {
+    const s = typeof args === "string" ? args : JSON.stringify(args);
+    return s.length > 90 ? `${s.slice(0, 87)}…` : s;
+  } catch {
+    return "";
+  }
+}
+
+function safeJson(v: unknown): string {
+  try {
+    return JSON.stringify(v, null, 2);
+  } catch {
+    return String(v);
+  }
+}
