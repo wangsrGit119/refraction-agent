@@ -1,6 +1,6 @@
 {
   "name": "refraction-agent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Customizable personal desktop AI agent",
@@ -51,11 +51,16 @@
     "mac": {
       "icon": "resources/agent-icon.icns",
       "category": "public.app-category.productivity",
-      "target": ["dmg", "zip"]
+      "target": [
+        "dmg",
+        "zip"
+      ]
     },
     "win": {
       "icon": "resources/agent-icon.ico",
-      "target": ["nsis"]
+      "target": [
+        "nsis"
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -64,7 +69,10 @@
     "linux": {
       "icon": "resources/agent-icon.png",
       "category": "Utility",
-      "target": ["AppImage", "deb"]
+      "target": [
+        "AppImage",
+        "deb"
+      ]
     }
   },
   "scripts": {
