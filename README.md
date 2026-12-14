@@ -59,6 +59,8 @@ npm run mock-llm
 
 每个工作区初始化时会创建 `.refraction-agent/`。目录结构如下：
 
+可在“设置 → 工作区”选择新建对话的默认目录。添加工作区后即可在此切换；现有对话和文件不会移动。Windows 安装向导提供安装目录选择页。
+
 ```text
 your-workspace/
 └── .refraction-agent/

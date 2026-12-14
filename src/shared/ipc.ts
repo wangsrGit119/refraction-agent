@@ -35,6 +35,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("agent.logo.reset") }),
   z.object({ type: z.literal("workspace.pick") }),
   z.object({ type: z.literal("workspace.switch"), path: z.string().min(1) }),
+  z.object({ type: z.literal("workspace.default.set"), path: z.string().min(1) }),
   z.object({ type: z.literal("workspace.remove"), path: z.string().min(1) }),
   z.object({ type: z.literal("workspace.open"), path: z.string().min(1) }),
   z.object({ type: z.literal("workspace.files.list"), path: z.string().optional() }),

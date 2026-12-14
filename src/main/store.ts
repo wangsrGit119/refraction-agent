@@ -62,6 +62,13 @@ export class Store {
     return this.config.defaultWorkspace ?? this.workspace;
   }
 
+  setDefaultWorkspace(dir: string): void {
+    const resolved = path.resolve(dir);
+    if (!this.workspacePaths.includes(resolved)) throw new Error("请先添加这个工作区");
+    this.config.defaultWorkspace = resolved;
+    this.saveConfig();
+  }
+
   get workspacePaths(): string[] {
     const excluded = new Set((this.config.excludedWorkspaces ?? []).map((dir) => path.resolve(dir)));
     return [...new Set([this.defaultWorkspace, ...(this.config.workspaces ?? []), this.workspace].map((dir) => path.resolve(dir)))].filter((dir) => !excluded.has(dir));

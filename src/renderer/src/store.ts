@@ -95,7 +95,7 @@ interface Store {
   retryNotice: string | null;
   error: string | null;
   settingsOpen: boolean;
-  view: "chat" | "models" | "logs" | "agent" | "skills";
+  view: "chat" | "models" | "logs" | "agent" | "skills" | "workspace-settings";
   globalSkills: SkillInfo[];
   skillDirectory: string;
   skillDiagnostics: string[];
@@ -124,6 +124,7 @@ interface Store {
   newSession: (workspace?: string) => Promise<void>;
   switchWorkspace: (path: string) => Promise<void>;
   removeWorkspace: (path: string) => Promise<void>;
+  setDefaultWorkspace: (path: string) => Promise<void>;
   openWorkspaceFolder: (path: string) => Promise<void>;
   resolveApproval: (decision: "allow_once" | "allow_session" | "deny") => Promise<void>;
   setModel: (provider: string, id: string) => Promise<void>;
@@ -144,7 +145,7 @@ interface Store {
   }) => Promise<ProbeResult>;
   pickWorkspace: () => Promise<void>;
   setSettingsOpen: (open: boolean) => void;
-  setView: (view: "chat" | "models" | "logs" | "agent" | "skills") => void;
+  setView: (view: "chat" | "models" | "logs" | "agent" | "skills" | "workspace-settings") => void;
   refreshSkills: () => Promise<void>;
   importSkill: () => Promise<void>;
   setSkillEnabled: (name: string, enabled: boolean) => Promise<void>;
@@ -424,6 +425,11 @@ export const useStore = create<Store>((set, get) => ({
       applySession(result.state);
       useStore.setState({ defaultWorkspace: result.defaultWorkspace, workspaces: result.workspaces, sessions: result.sessions });
     } finally { useStore.setState({ navigationBusy: false }); }
+  },
+
+  setDefaultWorkspace: async (path) => {
+    const result = await guarded(() => window.refractionAgent.invoke({ type: "workspace.default.set", path })) as { defaultWorkspace: string; workspaces: WorkspaceInfo[] } | null;
+    if (result) set({ defaultWorkspace: result.defaultWorkspace, workspaces: result.workspaces });
   },
 
   openWorkspaceFolder: async (path) => {

@@ -67,7 +67,7 @@ export function Sidebar() {
       return next;
     });
   }
-  function openSettingsSection(section: "models" | "logs" | "agent" | "skills") {
+  function openSettingsSection(section: "models" | "logs" | "agent" | "skills" | "workspace-settings") {
     setView(section);
     setSettingsMenuOpen(false);
     setContextMenu(null);
@@ -125,6 +125,7 @@ export function Sidebar() {
             <button role="menuitem" className={view === "models" ? "selected" : ""} onClick={() => openSettingsSection("models")}><span className="settings-popover-icon"><Icon name="models" size={16} /></span><span><strong>模型与渠道</strong><small>全局连接、模型管理</small></span><Icon name="chevron" size={14} /></button>
             <button role="menuitem" className={view === "agent" ? "selected" : ""} onClick={() => openSettingsSection("agent")}><span className="settings-popover-icon"><Icon name="spark" size={16} /></span><span><strong>智能体资料</strong><small>名称与个性化信息</small></span><Icon name="chevron" size={14} /></button>
             <button role="menuitem" className={view === "skills" ? "selected" : ""} onClick={() => openSettingsSection("skills")}><span className="settings-popover-icon"><Icon name="spark" size={16} /></span><span><strong>Skills</strong><small>全局技能与本地导入</small></span><Icon name="chevron" size={14} /></button>
+            <button role="menuitem" className={view === "workspace-settings" ? "selected" : ""} onClick={() => openSettingsSection("workspace-settings")}><span className="settings-popover-icon"><Icon name="folder" size={16} /></span><span><strong>工作区</strong><small>新对话的默认目录</small></span><Icon name="chevron" size={14} /></button>
             <button role="menuitem" className={view === "logs" ? "selected" : ""} onClick={() => openSettingsSection("logs")}><span className="settings-popover-icon"><Icon name="logs" size={16} /></span><span><strong>请求日志</strong><small>调试记录与日志文件</small></span><Icon name="chevron" size={14} /></button>
           </div>}
           <button className={`sidebar-profile ${view !== "chat" || settingsMenuOpen ? "active" : ""}`} aria-haspopup="menu" aria-controls="settings-menu" aria-expanded={settingsMenuOpen} onClick={() => { setContextMenu(null); setSettingsMenuOpen((open) => !open); }}><span className="profile-avatar"><Icon name="settings" size={17} /></span><span><strong>{agentName}</strong><small>{view === "models" ? "模型与渠道" : view === "logs" ? "请求日志" : view === "agent" ? "智能体资料" : "全局偏好"}</small></span><Icon name="more" size={18} /></button>

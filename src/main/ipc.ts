@@ -171,6 +171,15 @@ export function registerIpc(
         if (!store.workspacePaths.includes(path.resolve(cmd.path))) throw new Error("请先添加这个工作区");
         return switchWorkspace(cmd.path);
 
+      case "workspace.default.set": {
+        const dir = path.resolve(cmd.path);
+        if (!store.workspacePaths.includes(dir)) throw new Error("请先添加这个工作区");
+        const info = await fs.stat(dir);
+        if (!info.isDirectory()) throw new Error("默认工作区必须是文件夹");
+        store.setDefaultWorkspace(dir);
+        return { defaultWorkspace: store.defaultWorkspace, workspaces: workspaceInfos() };
+      }
+
       case "workspace.remove": {
         const dir = path.resolve(cmd.path);
         if (!store.workspacePaths.includes(dir)) throw new Error("这个工作区已不在列表中");

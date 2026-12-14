@@ -59,6 +59,8 @@ Set the provider URL to `http://127.0.0.1:8787/v1`, choose the OpenAI-compatible
 
 The app creates `.refraction-agent/` in each workspace:
 
+Choose the default directory for new conversations in **Settings → Workspaces** after adding a workspace. Existing conversations and files are not moved. The Windows installer includes a page for choosing the installation directory.
+
 ```text
 your-workspace/
 └── .refraction-agent/

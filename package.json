@@ -1,6 +1,6 @@
 {
   "name": "refraction-agent",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Customizable personal desktop AI agent",
@@ -28,10 +28,15 @@
       "output": "release",
       "buildResources": "resources"
     },
+    "electronLanguages": [
+      "en-US",
+      "zh-CN"
+    ],
     "npmRebuild": false,
     "files": [
       "out/**/*",
       "package.json",
+      "!**/*.map",
       "!node_modules/canvas/**",
       "!node_modules/pdfjs-dist/**"
     ],
