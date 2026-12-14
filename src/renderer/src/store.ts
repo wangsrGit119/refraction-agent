@@ -78,6 +78,7 @@ interface Store {
   ready: boolean;
   workspace: string;
   defaultWorkspace: string;
+  fontScale: number;
   workspaces: WorkspaceInfo[];
   navigationBusy: boolean;
   sessions: SessionSummary[];
@@ -95,7 +96,7 @@ interface Store {
   retryNotice: string | null;
   error: string | null;
   settingsOpen: boolean;
-  view: "chat" | "models" | "logs" | "agent" | "skills" | "workspace-settings";
+  view: "chat" | "models" | "logs" | "agent" | "skills" | "workspace-settings" | "appearance-settings";
   globalSkills: SkillInfo[];
   skillDirectory: string;
   skillDiagnostics: string[];
@@ -125,6 +126,9 @@ interface Store {
   switchWorkspace: (path: string) => Promise<void>;
   removeWorkspace: (path: string) => Promise<void>;
   setDefaultWorkspace: (path: string) => Promise<void>;
+  pickDefaultWorkspace: () => Promise<void>;
+  resetDefaultWorkspace: () => Promise<void>;
+  setFontScale: (value: number) => Promise<void>;
   openWorkspaceFolder: (path: string) => Promise<void>;
   resolveApproval: (decision: "allow_once" | "allow_session" | "deny") => Promise<void>;
   setModel: (provider: string, id: string) => Promise<void>;
@@ -145,7 +149,7 @@ interface Store {
   }) => Promise<ProbeResult>;
   pickWorkspace: () => Promise<void>;
   setSettingsOpen: (open: boolean) => void;
-  setView: (view: "chat" | "models" | "logs" | "agent" | "skills" | "workspace-settings") => void;
+  setView: (view: Store["view"]) => void;
   refreshSkills: () => Promise<void>;
   importSkill: () => Promise<void>;
   setSkillEnabled: (name: string, enabled: boolean) => Promise<void>;
@@ -180,6 +184,7 @@ export const useStore = create<Store>((set, get) => ({
   ready: false,
   workspace: "",
   defaultWorkspace: "",
+  fontScale: 100,
   workspaces: [],
   navigationBusy: false,
   sessions: [],
@@ -291,6 +296,7 @@ export const useStore = create<Store>((set, get) => ({
       agentName: string;
       agentLogo: string | null;
       defaultWorkspace: string;
+      fontScale?: number;
       workspaces: WorkspaceInfo[];
       state: SessionSnapshot;
       sessions: SessionSummary[];
@@ -306,6 +312,7 @@ export const useStore = create<Store>((set, get) => ({
       agentName: data.agentName || "折光",
       agentLogo: data.agentLogo ?? null,
       defaultWorkspace: data.defaultWorkspace,
+      fontScale: data.fontScale ?? 100,
       workspaces: data.workspaces ?? [],
       session: data.state,
       sessions: data.sessions,
@@ -430,6 +437,21 @@ export const useStore = create<Store>((set, get) => ({
   setDefaultWorkspace: async (path) => {
     const result = await guarded(() => window.refractionAgent.invoke({ type: "workspace.default.set", path })) as { defaultWorkspace: string; workspaces: WorkspaceInfo[] } | null;
     if (result) set({ defaultWorkspace: result.defaultWorkspace, workspaces: result.workspaces });
+  },
+
+  pickDefaultWorkspace: async () => {
+    const result = await guarded(() => window.refractionAgent.invoke({ type: "workspace.default.pick" })) as { defaultWorkspace: string; workspaces: WorkspaceInfo[] } | null;
+    if (result) set({ defaultWorkspace: result.defaultWorkspace, workspaces: result.workspaces });
+  },
+
+  resetDefaultWorkspace: async () => {
+    const result = await guarded(() => window.refractionAgent.invoke({ type: "workspace.default.reset" })) as { defaultWorkspace: string; workspaces: WorkspaceInfo[] } | null;
+    if (result) set({ defaultWorkspace: result.defaultWorkspace, workspaces: result.workspaces });
+  },
+
+  setFontScale: async (value) => {
+    const result = await guarded(() => window.refractionAgent.invoke({ type: "ui.font-scale.set", value })) as { fontScale: number } | null;
+    if (result) set({ fontScale: result.fontScale });
   },
 
   openWorkspaceFolder: async (path) => {

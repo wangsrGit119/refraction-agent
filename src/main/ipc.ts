@@ -80,7 +80,14 @@ export function registerIpc(
           agentName: store.agentName,
           agentLogo: store.agentLogoDataUrl,
           credentials: Object.keys(store.getCredentials()),
+          fontScale: store.fontScale,
         };
+      }
+
+      case "ui.font-scale.set": {
+        const fontScale = store.setFontScale(cmd.value);
+        getWindow()?.webContents.setZoomFactor(fontScale / 100);
+        return { fontScale };
       }
 
       case "agent.name.set": {
@@ -176,6 +183,28 @@ export function registerIpc(
         if (!store.workspacePaths.includes(dir)) throw new Error("请先添加这个工作区");
         const info = await fs.stat(dir);
         if (!info.isDirectory()) throw new Error("默认工作区必须是文件夹");
+        store.setDefaultWorkspace(dir);
+        return { defaultWorkspace: store.defaultWorkspace, workspaces: workspaceInfos() };
+      }
+
+      case "workspace.default.pick": {
+        const win = getWindow();
+        if (!win) return null;
+        const result = await dialog.showOpenDialog(win, {
+          title: "选择新对话的默认工作区",
+          properties: ["openDirectory", "createDirectory"],
+        });
+        const picked = result.filePaths[0];
+        if (result.canceled || !picked) return null;
+        const dir = await fs.realpath(picked);
+        if (!(await fs.stat(dir)).isDirectory()) throw new Error("默认工作区必须是文件夹");
+        store.setDefaultWorkspace(dir);
+        return { defaultWorkspace: store.defaultWorkspace, workspaces: workspaceInfos() };
+      }
+
+      case "workspace.default.reset": {
+        const dir = store.builtInWorkspace;
+        await fs.mkdir(dir, { recursive: true });
         store.setDefaultWorkspace(dir);
         return { defaultWorkspace: store.defaultWorkspace, workspaces: workspaceInfos() };
       }

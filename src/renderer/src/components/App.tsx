@@ -42,7 +42,7 @@ export function App() {
 
   const heading = session?.title;
   const welcome = messages.length === 0 && !streaming && !session?.isStreaming;
-  const pageTitle = view === "models" ? "设置 / 模型与渠道" : view === "logs" ? "设置 / 请求日志" : view === "agent" ? "设置 / 智能体资料" : view === "skills" ? "设置 / Skills" : view === "workspace-settings" ? "设置 / 工作区" : heading || "工作台";
+  const pageTitle = view === "models" ? "设置 / 模型与渠道" : view === "logs" ? "设置 / 请求日志" : view === "agent" ? "设置 / 智能体资料" : view === "skills" ? "设置 / Skills" : view === "workspace-settings" ? "设置 / 工作区" : view === "appearance-settings" ? "设置 / 显示与字体" : heading || "工作台";
 
   return (
     <div className="app">
@@ -50,7 +50,7 @@ export function App() {
       <main className="main">
         <header className="titlebar">
           <div className="titlebar-inner">
-            <div className="header-location"><Icon name={view === "models" ? "models" : view === "logs" ? "logs" : view === "workspace-settings" ? "folder" : view === "agent" || view === "skills" ? "spark" : "chat"} /><span>{pageTitle}</span></div>
+            <div className="header-location"><Icon name={view === "models" ? "models" : view === "logs" ? "logs" : view === "workspace-settings" ? "folder" : view === "appearance-settings" ? "settings" : view === "agent" || view === "skills" ? "spark" : "chat"} /><span>{pageTitle}</span></div>
             <div className="spacer" />
             {view === "chat" && <button className={`preview-toggle ${workspacePreviewOpen ? "active" : ""}`} onClick={toggleWorkspacePreview} disabled={navigationBusy} aria-label={workspacePreviewOpen ? "关闭文件预览" : "打开工作区文件预览"} title={navigationBusy ? "正在切换工作区" : "预览当前工作区文件"}><Icon name="folder" size={15} /><span>文件</span></button>}
             <span className="workspace-indicator" title={workspace}><Icon name="folder" size={14} />{workspace === defaultWorkspace ? "默认工作区" : workspace.split(/[\\/]/).filter(Boolean).at(-1) || "本地工作区"}</span>

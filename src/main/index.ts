@@ -1,6 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, nativeImage } from "electron";
+import { app, BrowserWindow, Menu, nativeImage } from "electron";
 import { registerIpc } from "./ipc.js";
 import { Store } from "./store.js";
 import { resolveWorkerPath, Supervisor } from "./supervisor.js";
@@ -27,6 +27,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    Menu.setApplicationMenu(null);
     await store.load();
     app.setName(store.agentName);
 
@@ -55,6 +56,7 @@ if (!app.requestSingleInstanceLock()) {
     const icon = nativeImage.createFromPath(iconPath);
     if (!icon.isEmpty() && app.dock) app.dock.setIcon(icon);
     win = createWindow(store.agentName, iconPath);
+    win.webContents.setZoomFactor(store.fontScale / 100);
     win.on("closed", () => {
       win = null;
     });

@@ -10,6 +10,7 @@ interface Persisted {
   excludedWorkspaces?: string[];
   lastModel?: string;
   agentName?: string;
+  fontScale?: number;
 }
 
 /**
@@ -43,7 +44,11 @@ export class Store {
   }
 
   get workspace(): string {
-    return this.config.workspace ?? path.join(app.getPath("documents"), "my-agent-workspace");
+    return this.config.workspace ?? this.builtInWorkspace;
+  }
+
+  get builtInWorkspace(): string {
+    return path.join(app.getPath("documents"), "my-agent-workspace");
   }
 
   setWorkspace(dir: string): void {
@@ -64,9 +69,21 @@ export class Store {
 
   setDefaultWorkspace(dir: string): void {
     const resolved = path.resolve(dir);
-    if (!this.workspacePaths.includes(resolved)) throw new Error("请先添加这个工作区");
+    this.config.excludedWorkspaces = (this.config.excludedWorkspaces ?? []).filter((item) => path.resolve(item) !== resolved);
+    this.config.workspaces = [...new Set([...this.workspacePaths, resolved])];
     this.config.defaultWorkspace = resolved;
     this.saveConfig();
+  }
+
+  get fontScale(): number {
+    const value = Number(this.config.fontScale ?? 100);
+    return Number.isFinite(value) ? Math.min(130, Math.max(80, value)) : 100;
+  }
+
+  setFontScale(value: number): number {
+    this.config.fontScale = Math.min(130, Math.max(80, Math.round(value)));
+    this.saveConfig();
+    return this.fontScale;
   }
 
   get workspacePaths(): string[] {

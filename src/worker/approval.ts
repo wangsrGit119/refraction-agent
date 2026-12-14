@@ -33,6 +33,14 @@ const DANGEROUS_BASH = [
   /\bdd\s+if=/,
 ];
 
+const DANGEROUS_POWERSHELL = [
+  /\bRemove-Item\b(?:(?!;).)*(?:-Recurse|-Force)|\b(?:del|erase|rd|rmdir)\b(?:(?!;).)*\/(?:s|q)\b/i,
+  /\b(?:Invoke-Expression|iex)\b/i,
+  /\bStart-Process\b(?:(?!;).)*-Verb\s+RunAs/i,
+  /\b(?:Format-Volume|Clear-Disk|Initialize-Disk)\b/i,
+  /\bSet-ExecutionPolicy\b(?:(?!;).)*(?:Unrestricted|Bypass)/i,
+];
+
 const READ_ONLY = new Set(["read", "ls", "grep", "find"]);
 
 /** A session grant is limited to the same tool call and arguments. */
@@ -77,7 +85,8 @@ async function resolveExistingParent(target: string): Promise<string> {
 export async function classify(toolName: string, input: any, cwd: string): Promise<Risk> {
   if (toolName === "bash" || toolName === "powershell") {
     const cmd = String(input?.command ?? "");
-    return DANGEROUS_BASH.some((r) => r.test(cmd)) ? "high" : "medium";
+    const dangerous = toolName === "powershell" ? DANGEROUS_POWERSHELL : DANGEROUS_BASH;
+    return dangerous.some((r) => r.test(cmd)) ? "high" : "medium";
   }
   if (READ_ONLY.has(toolName) || toolName === "write" || toolName === "edit") {
     try {

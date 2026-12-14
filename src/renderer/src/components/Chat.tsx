@@ -238,7 +238,7 @@ function AgentFace() {
 }
 
 function ToolCard({ tool }: { tool: ToolState }) {
-  const [open, setOpen] = useState(() => tool.status === "preparing" || tool.status === "running");
+  const [open, setOpen] = useState(false);
   const duration = tool.endedAt ? `${((tool.endedAt - tool.startedAt) / 1000).toFixed(1)}s` : "…";
   const resultText = extractText(tool.result);
   const details = fileToolDetails(tool);
@@ -246,7 +246,7 @@ function ToolCard({ tool }: { tool: ToolState }) {
 
   return (
     <div className={`tool ${tool.status}`}>
-      <button className="tool-head" onClick={() => setOpen((v) => !v)}>
+      <button className="tool-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <span className={`status-dot ${tool.status}`} />
         <span className="tool-name">{tool.toolName}</span>
         <span className={`tool-summary ${details ? "file-artifact" : ""}`}>{summary}</span>

@@ -199,7 +199,12 @@ export class AgentHost {
             diagnostics: [...result.diagnostics, ...global.diagnostics],
           };
         },
-        appendSystemPrompt: memoryBlock ? [memoryBlock] : [],
+        appendSystemPrompt: [
+          ...(process.platform === "win32" ? [
+            "Windows command execution uses PowerShell. Run commands with the PowerShell tool and PowerShell syntax. Treat the current working directory as the active workspace. For archive extraction, create a folder inside the active workspace using the archive name, then use Expand-Archive with that folder as DestinationPath. Keep extracted files and other generated outputs inside the active workspace unless the user explicitly chooses another location.",
+          ] : []),
+          ...(memoryBlock ? [memoryBlock] : []),
+        ],
         extensionFactories: [
           approvalExtension(
             (req) => this.askApproval(req),
@@ -567,6 +572,9 @@ export class AgentHost {
     const { session } = await createAgentSessionFromServices({
       services,
       sessionManager,
+      tools: process.platform === "win32"
+        ? ["read", "powershell", "edit", "write"]
+        : ["read", "bash", "edit", "write"],
       customTools: [memoryTool(this.memory, () => void this.reloadMemory())],
     });
 

@@ -138,6 +138,9 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   assert.equal(await assertToolUnderAssistant(), true, "Streaming write card must stay below its assistant reply");
   const finalDraft = { ...firstDraft, arguments: { path: "snake.html", content: "<!doctype html>\n<html>\n<body>" } };
   await emitAgent(5, { type: "message_update", message: { id: "streamed-assistant", role: "assistant", timestamp: assistantTimestamp, content: [assistantText, finalDraft] }, assistantMessageEvent: { type: "toolcall_delta" } });
+  assert.equal(await evaluate(() => document.querySelector(".tool.preparing .tool-body") === null), true, "Tool details must stay collapsed by default while the tool is preparing");
+  await evaluate(() => document.querySelector(".tool.preparing .tool-head")?.click());
+  await waitFor(() => document.querySelector(".tool.preparing .tool-file-progress") !== null);
   assert.equal(await evaluate(() => document.querySelector(".tool.preparing .tool-file-progress")?.textContent.replace(/\s+/g, " ").trim()), "正在生成内容约 3 行");
   assert.match(await evaluate(() => document.querySelector(".tool.preparing .tool-live-code")?.textContent), /<body>/);
   await emitAgent(6, { type: "tool_execution_start", toolCallId: "streamed-write", toolName: "write", args: finalDraft.arguments });
