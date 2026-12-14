@@ -8,7 +8,8 @@ Refraction Agent is a locally running desktop AI workspace for macOS, Windows, a
 
 ## Features
 
-- Manage conversations across workspaces and open a workspace in the system file manager.
+- Manage conversations across workspaces. Agent tasks continue in the background when you switch to another conversation.
+- Open a workspace in the system file manager.
 - Stream responses and tool activity, including files being generated or edited and line counts.
 - Browse and preview workspace files in a resizable side panel. Local HTML runs in a sandbox with network access disabled.
 - Manage global Skills: import, enable, disable, or remove them. Workspace Skills live in `.refraction-agent/skills/`.
@@ -56,6 +57,8 @@ npm run mock-llm
 Set the provider URL to `http://127.0.0.1:8787/v1`, choose the OpenAI-compatible API, and enter any test key.
 
 ## Workspaces and Skills
+
+The dashboard always reads `personal-dashboard.html` from the default workspace root. If the file is missing, the dashboard offers a generation guide. Its action creates a conversation in the default workspace and fills in a suggested prompt for you to edit and send. You can also ask the Agent to create or update this file yourself. Return to the dashboard or refresh it to load the result. HTML supports offline script interaction, with network access and browser persistent storage unavailable.
 
 The app creates `.refraction-agent/` in each workspace:
 

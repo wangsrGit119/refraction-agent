@@ -44,6 +44,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("workspace.files.list"), path: z.string().optional() }),
   z.object({ type: z.literal("workspace.file.read"), path: z.string().min(1) }),
   z.object({ type: z.literal("workspace.file.open"), path: z.string().min(1) }),
+  z.object({ type: z.literal("dashboard.file.read") }),
   z.object({ type: z.literal("session.list") }),
   z.object({ type: z.literal("session.create"), workspace: z.string().min(1).optional() }),
   z.object({ type: z.literal("session.open"), path: z.string() }),
@@ -146,6 +147,7 @@ export interface SessionSummary {
   cwd: string;
   updatedAt: number;
   messageCount: number;
+  isStreaming?: boolean;
 }
 
 export interface WorkspaceInfo {
@@ -203,13 +205,17 @@ export interface WorkspaceFilePreview {
 }
 
 export const DEFAULT_AGENT_NAME = "折光";
+export const DEFAULT_DASHBOARD_FILE = "personal-dashboard.html";
 
 export interface UsageInfo {
   input: number;
   output: number;
   total: number;
   cost: number;
-  contextPercent: number;
+  /** Estimated live context usage. Null while the SDK cannot provide a current estimate. */
+  contextTokens: number | null;
+  contextWindow: number;
+  contextPercent: number | null;
 }
 
 export interface SessionState {
@@ -266,7 +272,7 @@ export interface Envelope {
 
 /** worker ←→ main 的内部消息 */
 export type WorkerInbound =
-  | { kind: "init"; agentDir: string; workspace: string; apiKeys: Record<string, string> }
+  | { kind: "init"; agentDir: string; workspace: string; apiKeys: Record<string, string>; version?: string }
   | { kind: "cmd"; id: string; command: Command; payload?: unknown }
   | { kind: "approval"; requestId: string; decision: "allow_once" | "allow_session" | "deny" };
 

@@ -75,10 +75,10 @@ function waitFor(predicate, timeout = 30000) {
 
 try {
   console.log("\n== init ==");
-  child.send({ kind: "init", agentDir, workspace, apiKeys: {} });
+  child.send({ kind: "init", agentDir, workspace, apiKeys: {}, version: "smoke-test" });
 
-  await waitFor(() => events.find((e) => e.kind === "ready"));
-  check("ready 事件到达", true);
+  const ready = await waitFor(() => events.find((e) => e.kind === "ready"));
+  check("ready 事件到达并返回启动版本", ready.version === "smoke-test", `version=${ready.version}`);
 
   // init 结束的标志：收到 session_state 且 models 已发出
   await waitFor(

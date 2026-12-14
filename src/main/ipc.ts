@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { CommandSchema, type Command, type SessionSnapshot, type SessionSummary } from "@shared/ipc";
+import { CommandSchema, DEFAULT_DASHBOARD_FILE, type Command, type SessionSnapshot, type SessionSummary } from "@shared/ipc";
 import type { Store } from "./store.js";
 import type { Supervisor } from "./supervisor.js";
 
@@ -234,6 +234,16 @@ export function registerIpc(
 
       case "workspace.file.read":
         return readWorkspaceFile(store.workspace, cmd.path);
+
+      case "dashboard.file.read": {
+        try {
+          await fs.access(path.join(store.defaultWorkspace, DEFAULT_DASHBOARD_FILE));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+          throw error;
+        }
+        return readWorkspaceFile(store.defaultWorkspace, DEFAULT_DASHBOARD_FILE);
+      }
 
       case "workspace.file.open": {
         const { target } = await resolveWorkspacePath(store.workspace, cmd.path);

@@ -43,6 +43,7 @@ transport.onMessage(async (msg) => {
         agentDir: msg.agentDir,
         workspace: msg.workspace,
         apiKeys: msg.apiKeys,
+        version: msg.version,
         send: transport.post,
       });
       await host.init();

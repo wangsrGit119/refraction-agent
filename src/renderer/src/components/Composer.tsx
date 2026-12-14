@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { ThinkingLevel } from "@shared/ipc";
 import { useStore } from "../store";
 import { Icon } from "./Icon";
@@ -21,6 +21,8 @@ export function Composer({ disabled }: { disabled: boolean }) {
   const pickWorkspace = useStore((s) => s.pickWorkspace);
   const models = useStore((s) => s.models);
   const current = useStore((s) => s.session?.model);
+  const sessionId = useStore((s) => s.session?.sessionId ?? "");
+  const usage = useStore((s) => s.session?.usage);
   const setModel = useStore((s) => s.setModel);
   const setThinking = useStore((s) => s.setThinking);
   const permissionMode = useStore((s) => s.permissionMode);
@@ -35,6 +37,7 @@ export function Composer({ disabled }: { disabled: boolean }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const availableModels = useMemo(() => models.filter((model) => model.available), [models]);
   const currentKey = current ? `${current.provider}/${current.id}` : "";
+  const contextWindow = current ? models.find((model) => model.provider === current.provider && model.id === current.id)?.contextWindow ?? 0 : 0;
   const [menuOpen, setMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [skills, setSkills] = useState<{ name: string; description: string }[]>([]);
@@ -80,6 +83,7 @@ export function Composer({ disabled }: { disabled: boolean }) {
           {!workspaces.length && <option value={workspace}>{shortPath(workspace)}</option>}
           <option value="__add_workspace__">＋ 添加工作区…</option>
         </select>
+        <ContextMeter key={`${sessionId}/${currentKey}`} used={usage?.contextTokens ?? null} percent={usage?.contextPercent ?? null} limit={usage?.contextWindow || contextWindow} />
         <select className="composer-chip model-chip" value={currentKey} disabled={!availableModels.length} onChange={(event) => { const [provider, ...rest] = event.target.value.split("/"); void setModel(provider, rest.join("/")); }} title="选择模型">{!currentKey && <option value="">选择模型</option>}{availableModels.map((model) => <option key={`${model.provider}/${model.id}`} value={`${model.provider}/${model.id}`}>{model.name}</option>)}</select>
         <select className="composer-chip thinking-chip" value={thinking} disabled={navigationBusy || !canChangeThinking} onChange={(event) => void setThinking(event.target.value as ThinkingLevel)} title={canChangeThinking ? "思考强度" : "当前模型未启用可调思考能力，可在设置中编辑模型"} aria-label="思考强度">{(thinkingLevels?.length ? thinkingLevels : [thinking]).map((level) => <option key={level} value={level}>{THINKING_LABELS[level]}</option>)}</select>
         <select className="composer-chip permission-chip" value={permissionMode} onChange={(event) => void setPermissionMode(event.target.value as "default" | "full")} title={permissionMode === "full" ? "完全授权：自动允许所有工具操作" : "默认授权：按风险确认工具操作"} aria-label="工具授权模式"><option value="default">默认授权</option><option value="full">完全授权</option></select>
@@ -91,5 +95,39 @@ export function Composer({ disabled }: { disabled: boolean }) {
     <div className="composer-caption"><span><Icon name="shield" size={12} />{permissionMode === "full" ? "完全授权：工具操作会自动执行" : "有风险的操作会请求确认"}</span><span>Enter 发送 · Shift + Enter 换行</span></div>
   </div>;
 }
+
+function ContextMeter({ used, percent, limit }: { used: number | null; percent: number | null; limit: number }) {
+  const hasEstimate = used !== null && percent !== null && Number.isFinite(percent);
+  const safePercent = hasEstimate ? Math.max(0, Math.min(100, percent!)) : 0;
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !wrap.current?.contains(event.target)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+  return <div className="context-meter-wrap" ref={wrap}>
+    <button className={`context-meter ${open ? "active" : ""}`} style={{ "--context-progress": `${safePercent}%` } as CSSProperties} onClick={() => setOpen((value) => !value)} aria-label={`上下文已使用 ${hasEstimate ? formatPercent(safePercent) : "未知"}`} aria-expanded={open} title="查看本轮上下文用量">
+      <span>{hasEstimate ? formatPercent(safePercent) : "—"}</span>
+    </button>
+    {open && <div className="context-meter-popover">
+      <div className="context-meter-heading"><strong>本轮上下文</strong><button className="ghost" onClick={() => setOpen(false)} aria-label="关闭上下文详情">×</button></div>
+      <div className="context-meter-value"><b>{hasEstimate ? formatPercent(safePercent) : "—"}</b><span>{used === null ? "等待模型更新上下文用量" : `${formatTokens(used)} / ${limit > 0 ? formatTokens(limit) : "?"} tokens`}</span></div>
+      <div className="context-meter-track"><i style={{ width: `${safePercent}%` }} /></div>
+      <small>{!hasEstimate ? "上下文估算暂不可用" : limit > 0 ? `剩余约 ${formatTokens(Math.max(0, limit - used!))} tokens` : "当前模型未提供上下文上限"}</small>
+    </div>}
+  </div>;
+}
+
+function formatTokens(value: number): string { return value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)}M` : value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(Math.max(0, Math.round(value))); }
+function formatPercent(value: number): string { return value === 0 ? "0%" : value < 1 ? "<1%" : `${Math.round(value)}%`; }
 
 function shortPath(value: string): string { const parts = value.split(/[\\/]/).filter(Boolean); return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : value || "选择工作区"; }

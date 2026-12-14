@@ -27,7 +27,7 @@ export class Supervisor {
 
   constructor(
     private readonly workerPath: string,
-    private readonly init: { agentDir: string; workspace: string; apiKeys: Record<string, string> },
+    private readonly init: { agentDir: string; workspace: string; apiKeys: Record<string, string>; version?: string },
   ) {}
 
   start(): void {

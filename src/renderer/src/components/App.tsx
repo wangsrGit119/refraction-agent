@@ -7,6 +7,7 @@ import { Sidebar } from "./Sidebar";
 import { SettingsLayout } from "./SettingsLayout";
 import { BrandMark, Icon, type IconName } from "./Icon";
 import { WorkspacePreviewPanel } from "./WorkspacePreviewPanel";
+import { DashboardPanel } from "./DashboardPanel";
 
 export function App() {
   const bootstrap = useStore((s) => s.bootstrap);
@@ -41,8 +42,9 @@ export function App() {
   const hasCredential = models.some((m) => m.available);
 
   const heading = session?.title;
+  const displayedWorkspace = view === "dashboard" ? defaultWorkspace : workspace;
   const welcome = messages.length === 0 && !streaming && !session?.isStreaming;
-  const pageTitle = view === "models" ? "设置 / 模型与渠道" : view === "logs" ? "设置 / 请求日志" : view === "agent" ? "设置 / 智能体资料" : view === "skills" ? "设置 / Skills" : view === "workspace-settings" ? "设置 / 工作区" : view === "appearance-settings" ? "设置 / 显示与字体" : heading || "工作台";
+  const pageTitle = view === "dashboard" ? "工作台" : view === "models" ? "设置 / 模型与渠道" : view === "logs" ? "设置 / 请求日志" : view === "agent" ? "设置 / 智能体资料" : view === "skills" ? "设置 / Skills" : view === "workspace-settings" ? "设置 / 工作区" : view === "appearance-settings" ? "设置 / 显示与字体" : heading || "对话";
 
   return (
     <div className="app">
@@ -50,10 +52,10 @@ export function App() {
       <main className="main">
         <header className="titlebar">
           <div className="titlebar-inner">
-            <div className="header-location"><Icon name={view === "models" ? "models" : view === "logs" ? "logs" : view === "workspace-settings" ? "folder" : view === "appearance-settings" ? "settings" : view === "agent" || view === "skills" ? "spark" : "chat"} /><span>{pageTitle}</span></div>
+            <div className="header-location"><Icon name={view === "dashboard" ? "spark" : view === "models" ? "models" : view === "logs" ? "logs" : view === "workspace-settings" ? "folder" : view === "appearance-settings" ? "settings" : view === "agent" || view === "skills" ? "spark" : "chat"} /><span>{pageTitle}</span></div>
             <div className="spacer" />
             {view === "chat" && <button className={`preview-toggle ${workspacePreviewOpen ? "active" : ""}`} onClick={toggleWorkspacePreview} disabled={navigationBusy} aria-label={workspacePreviewOpen ? "关闭文件预览" : "打开工作区文件预览"} title={navigationBusy ? "正在切换工作区" : "预览当前工作区文件"}><Icon name="folder" size={15} /><span>文件</span></button>}
-            <span className="workspace-indicator" title={workspace}><Icon name="folder" size={14} />{workspace === defaultWorkspace ? "默认工作区" : workspace.split(/[\\/]/).filter(Boolean).at(-1) || "本地工作区"}</span>
+            <span className="workspace-indicator" title={displayedWorkspace}><Icon name="folder" size={14} />{displayedWorkspace === defaultWorkspace ? "默认工作区" : displayedWorkspace.split(/[\\/]/).filter(Boolean).at(-1) || "本地工作区"}</span>
           </div>
         </header>
 
@@ -75,7 +77,7 @@ export function App() {
           </div>
         )}
 
-        {view !== "chat" ? <SettingsLayout /> : (
+        {view === "dashboard" ? <DashboardPanel /> : view !== "chat" ? <SettingsLayout /> : (
           <div className="chat-layout">
           <div className={`chat-workspace ${welcome ? "is-welcome" : ""}`}>
             {welcome ? (
@@ -95,7 +97,7 @@ export function App() {
           </div>
           {workspacePreviewOpen && <>
             <WorkspacePreviewResizer width={workspacePreviewWidth} onChange={setWorkspacePreviewWidth} />
-            <WorkspacePreviewPanel width={workspacePreviewWidth} />
+            <WorkspacePreviewPanel key={workspace} width={workspacePreviewWidth} />
           </>}
           </div>
         )}

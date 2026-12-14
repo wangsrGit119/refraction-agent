@@ -42,6 +42,7 @@ if (!app.requestSingleInstanceLock()) {
       agentDir,
       workspace,
       apiKeys: store.getCredentials(),
+      version: app.getVersion(),
     });
 
     supervisor.onEvent((envelope) => {

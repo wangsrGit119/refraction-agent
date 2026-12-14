@@ -49,7 +49,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   const failures = [];
   win.webContents.on("render-process-gone", (_event, details) => failures.push(details.reason));
   const workspaces = [downloads, other].map((dir, index) => ({ path: dir, name: path.basename(dir), isDefault: !index }));
-  const usage = { input: 0, output: 0, total: 0, cost: 0, contextPercent: 0 };
+  const usage = { input: 0, output: 0, total: 0, cost: 0, contextTokens: 82800, contextWindow: 300000, contextPercent: 27.6 };
   const columns = Array.from({ length: 36 }, (_, index) => `列${index}`);
   const table = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |\n| ${columns.map(() => "测试内容").join(" | ")} |`;
   const messages = [{ role: "assistant", timestamp: 1, content: [{ type: "text", text: `${table}\n\n[下载说明](下载说明.md)\n\n\`\`\`text\n${"long-code-".repeat(200)}\n\`\`\`` }] }];
@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
     getCredentials: () => ({}), rememberWorkspaces: () => {},
     setWorkspace: (dir) => { store.workspace = dir; } };
   const supervisor = { setWorkspace: () => {}, request: async (command) => {
+    if (command.type === "session.create") return { ...snapshot(command.workspace, false), sessionId: "dashboard-generation", sessionPath: path.join(command.workspace, "dashboard-generation.jsonl") };
     if (command.type === "bootstrap") return { workspace: downloads, state: snapshot(downloads, false), sessions: [], models: [], providers: [], credentials: [], permissionMode: "default" };
     if (command.type === "session.list") return [];
     if (command.type === "skill.available") return [];
@@ -115,8 +116,29 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   }
 
   await win.loadFile(path.join(sourceRoot, "out/renderer/index.html"));
+  await waitFor(() => document.querySelector(".dashboard-generation-guide") !== null);
+  assert.equal(await evaluate(() => document.querySelector(".primary-nav button.active")?.textContent), "工作台", "App must open on the dashboard");
+  assert.equal(await evaluate(() => document.querySelector(".workspace-card") === null), true, "Sidebar must not duplicate the workspace indicator");
+  await evaluate(() => Array.from(document.querySelectorAll(".primary-nav button")).find((button) => button.textContent === "对话")?.click());
+  await waitFor(() => document.querySelector(".preview-toggle") !== null);
+  assert.equal(await evaluate(() => document.querySelector(".workspace-preview") === null), true, "Workspace preview must start closed");
+  const meterPlacement = await evaluate(() => {
+    const meter = document.querySelector(".context-meter-wrap");
+    const model = document.querySelector(".model-chip");
+    return !!meter && meter.nextElementSibling === model;
+  });
+  assert.equal(meterPlacement, true, "Context meter must sit immediately before model selection");
+  await evaluate(() => document.querySelector(".context-meter").click());
+  await waitFor(() => document.querySelector(".context-meter-popover") !== null);
+  assert.match(await evaluate(() => document.querySelector(".context-meter-popover").textContent.replace(/\s+/g, " ")), /28%82\.8k \/ 300\.0k tokens/);
+  await evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await waitFor(() => document.querySelector(".context-meter-popover") === null);
+  await evaluate(() => document.querySelector(".context-meter").click());
+  await evaluate(() => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+  await waitFor(() => document.querySelector(".context-meter-popover") === null);
+  await evaluate(() => document.querySelector(".preview-toggle")?.click());
   await waitFor(panelHas, "下载说明.md");
-  const emitAgent = async (seq, payload) => evaluate((seq, payload) => window.refractionAgentTest.emit({ seq, sessionId: "streaming-file-test", ts: Date.now(), event: { kind: "agent", payload } }), seq, payload);
+  const emitAgent = async (seq, payload) => evaluate((seq, payload, sessionId) => window.refractionAgentTest.emit({ seq, sessionId, ts: Date.now(), event: { kind: "agent", payload } }), seq, payload, downloads);
   await emitAgent(1, { type: "agent_start" });
   const assistantTimestamp = Date.now();
   await emitAgent(2, { type: "message_end", message: { id: "streamed-user", role: "user", timestamp: assistantTimestamp - 1, content: [{ type: "text", text: "请生成一个贪吃蛇游戏。" }] } });
@@ -225,6 +247,33 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   win.setSize(920, 620);
   await sleep(50);
   await assertVisible();
+  // The dashboard always reads the default workspace, even while another workspace is active.
+  await switchTo(other, "其他工作区.txt");
+  const openDashboard = () => Array.from(document.querySelectorAll(".primary-nav button")).find((button) => button.textContent === "工作台")?.click();
+  await evaluate(openDashboard);
+  await waitFor(() => document.querySelector(".dashboard-generation-guide") !== null);
+  assert.equal(await evaluate(() => document.querySelector(".workspace-indicator")?.title), downloads, "Dashboard header must show the default workspace");
+  assert.match(await evaluate(() => document.querySelector(".dashboard-generation-guide").textContent), /personal-dashboard\.html/);
+  assert.equal(await evaluate(() => document.querySelector(".dashboard-fixed-preview iframe") === null), true, "Other HTML files must not replace the fixed dashboard");
+  await evaluate(() => document.querySelector(".dashboard-generation-guide .primary")?.click());
+  await waitFor(() => document.querySelector(".composer-shell textarea")?.value.includes("personal-dashboard.html"));
+  assert.equal(store.workspace, downloads, "Generation must start a conversation in the default workspace");
+  assert.match(await evaluate(() => document.querySelector(".composer-shell textarea").value), /完全离线运行/);
+  await fs.writeFile(path.join(downloads, "personal-dashboard.html"), "<!doctype html><html><head><title>My dashboard</title></head><body>Personal dashboard fixture</body></html>");
+  await evaluate(openDashboard);
+  await waitFor(() => document.querySelector(".dashboard-fixed-preview iframe") !== null);
+  assert.equal(await evaluate(() => document.querySelector(".dashboard-generation-guide") === null), true);
+  assert.match(await evaluate(() => document.querySelector(".dashboard-fixed-preview iframe").srcdoc), /Personal dashboard fixture/);
+  await fs.writeFile(path.join(downloads, "personal-dashboard.html"), "<!doctype html><head></head><body>Updated personal dashboard</body>");
+  await evaluate(() => document.querySelector('[aria-label="刷新工作台"]')?.click());
+  await waitFor(() => document.querySelector(".dashboard-fixed-preview iframe")?.srcdoc.includes("Updated personal dashboard"));
+  const dashboardBounds = await evaluate(() => {
+    const page = document.querySelector(".dashboard-page").getBoundingClientRect();
+    const frame = document.querySelector(".dashboard-fixed-preview iframe").getBoundingClientRect();
+    return { pageWidth: page.width, pageHeight: page.height, frameWidth: frame.width, frameHeight: frame.height };
+  });
+  assert.ok(dashboardBounds.frameWidth >= dashboardBounds.pageWidth - 28, "Dashboard HTML should fill the available width");
+  assert.ok(dashboardBounds.frameHeight >= dashboardBounds.pageHeight - 60, "Dashboard HTML should occupy the content area below the compact toolbar");
   assert.deepEqual(failures, []);
   console.log("PASS workspace preview and chat progress: nested-folder navigation, repeated workspace switches, file links, streamed write args/line counts, completed file-change summary, HTML sandbox/fit, and 1280/920px layout.");
 }

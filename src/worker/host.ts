@@ -26,6 +26,7 @@ import type {
   SessionState,
   SessionSnapshot,
   SessionSummary,
+  UsageInfo,
   PermissionMode,
   ThinkingLevel,
   WorkerOutbound,
@@ -47,12 +48,23 @@ export interface HostOptions {
   agentDir: string;
   workspace: string;
   apiKeys: Record<string, string>;
+  version?: string;
   send: (msg: WorkerOutbound) => void;
 }
 
-const EMPTY_USAGE = { input: 0, output: 0, total: 0, cost: 0, contextPercent: 0 };
+const EMPTY_USAGE: UsageInfo = { input: 0, output: 0, total: 0, cost: 0, contextTokens: null, contextWindow: 0, contextPercent: null };
 const WORKSPACE_AGENT_DIR = ".refraction-agent";
 const SKILL_DIR_NAME = "skills";
+
+interface SuspendedSession {
+  session: AgentSession;
+  services: AgentSessionServices;
+  workspace: string;
+  memory: MemoryPaths;
+  allowed: Set<string>;
+  history?: SessionManager;
+  unsub?: () => void;
+}
 
 export class AgentHost {
   private services?: AgentSessionServices;
@@ -60,6 +72,8 @@ export class AgentHost {
   private session?: AgentSession;
   private unsub?: () => void;
   private history?: SessionManager;
+  private currentSessionKey: string | null = null;
+  private readonly suspendedSessions = new Map<string, SuspendedSession>();
   private commandQueue: Promise<unknown> = Promise.resolve();
 
   private seq = 0;
@@ -67,6 +81,7 @@ export class AgentHost {
   private flushTimer: NodeJS.Timeout | null = null;
 
   private pendingApprovals = new Map<string, (ok: boolean) => void>();
+  private pendingApprovalEvents = new Map<string, { sessionId: string; event: ApprovalRequest & { requestId: string } }>();
   private sessionAllowed = new Set<string>();
   private memory: MemoryPaths;
   private enabledGlobalSkills: Set<string> | null = null;
@@ -117,7 +132,7 @@ export class AgentHost {
     this.modelRuntime = modelRuntime;
     this.services = await this.createServices(modelRuntime);
 
-    this.push({ kind: "ready", version: "0.1.0", pid: process.pid });
+    this.push({ kind: "ready", version: this.opts.version ?? "unknown", pid: process.pid });
     this.emitRequestDebug();
 
     // models.json 写错时 pi 会静默降级成「没有任何模型」，不显式报出来会让人以为是没配 key
@@ -177,7 +192,13 @@ export class AgentHost {
     return runtime;
   }
 
-  private async createServices(modelRuntime: ModelRuntime, workspace = this.opts.workspace, memory = this.memory): Promise<AgentSessionServices> {
+  private async createServices(
+    modelRuntime: ModelRuntime,
+    workspace = this.opts.workspace,
+    memory = this.memory,
+    sessionId = "",
+    allowed = this.sessionAllowed,
+  ): Promise<AgentSessionServices> {
     const memoryBlock = await loadMemoryBlock(memory);
     return createAgentSessionServices({
       cwd: workspace,
@@ -207,9 +228,9 @@ export class AgentHost {
         ],
         extensionFactories: [
           approvalExtension(
-            (req) => this.askApproval(req),
+            (req) => this.askApproval(req, sessionId),
             workspace,
-            this.sessionAllowed,
+            allowed,
           ),
         ],
       },
@@ -222,15 +243,20 @@ export class AgentHost {
    * 会话历史在 JSONL 里，按原路径重开即可无损恢复。
    */
   private async rebuildRuntime(): Promise<void> {
-    if (this.session?.isStreaming) {
-      throw new Error("本轮还在生成，等结束后再改渠道配置");
-    }
+    this.assertNoRunningSessions();
     const sessionPath = this.session?.sessionFile ?? this.history?.getSessionFile();
     this.sessionAllowed.clear();
     this.cancelApprovals();
     this.unsub?.();
     this.session?.dispose();
     this.session = undefined;
+    this.history = undefined;
+    for (const context of this.suspendedSessions.values()) {
+      context.unsub?.();
+      context.session.dispose();
+    }
+    this.suspendedSessions.clear();
+    this.currentSessionKey = null;
 
     this.customProviders = (await readModelsConfig(this.opts.agentDir)).providers;
     this.modelRuntime = await this.createRuntime();
@@ -252,6 +278,11 @@ export class AgentHost {
     if (available.length > 0) {
       await this.openSession(sessionPath);
     } else {
+      if (sessionPath) {
+        this.history = SessionManager.open(sessionPath);
+        this.currentSessionKey = this.history.getSessionFile() ?? this.history.getSessionId();
+        this.opts.workspace = this.history.getCwd();
+      }
       this.push({
         kind: "error",
         code: "E_NO_CREDENTIAL",
@@ -263,6 +294,12 @@ export class AgentHost {
 
     await this.emitModels();
     await this.emitProviders();
+  }
+
+  private assertNoRunningSessions(): void {
+    const currentRunning = this.session && (this.session.isStreaming || this.session.isRetrying || this.session.isCompacting);
+    const backgroundRunning = [...this.suspendedSessions.values()].some(({ session }) => session.isStreaming || session.isRetrying || session.isCompacting);
+    if (currentRunning || backgroundRunning) throw new Error("有会话正在运行，请等任务结束后再改渠道配置");
   }
 
   async handle(cmd: Command): Promise<unknown> {
@@ -357,16 +394,22 @@ export class AgentHost {
         if (!session) throw new Error("会话不存在或已经删除");
         const activePath = this.session?.sessionFile ?? this.history?.getSessionFile();
         const isActive = !!activePath && path.resolve(activePath) === targetPath;
-        if (isActive && (this.session?.isStreaming || this.session?.isRetrying || this.session?.isCompacting)) {
+        const suspendedEntry = [...this.suspendedSessions.entries()].find(([key]) => path.resolve(key) === targetPath);
+        if ((isActive && (this.session?.isStreaming || this.session?.isRetrying || this.session?.isCompacting)) || (suspendedEntry && (suspendedEntry[1].session.isStreaming || suspendedEntry[1].session.isRetrying || suspendedEntry[1].session.isCompacting))) {
           throw new Error("当前对话正在生成或处理，请结束或停止后再删除");
         }
 
         // Keep the busy check, unlink and disposal in one turn: no new prompt can
         // begin writing to the deleted file while an asynchronous unlink yields.
         unlinkSync(targetPath);
+        if (suspendedEntry) {
+          suspendedEntry[1].unsub?.();
+          suspendedEntry[1].session.dispose();
+          this.suspendedSessions.delete(suspendedEntry[0]);
+        }
         if (isActive) {
           this.sessionAllowed.clear();
-          this.cancelApprovals();
+          this.cancelApprovals(this.session?.sessionId);
           this.unsub?.();
           this.unsub = undefined;
           this.session?.dispose();
@@ -402,7 +445,7 @@ export class AgentHost {
       }
 
       case "prompt.abort": {
-        this.cancelApprovals();
+        this.cancelApprovals(this.session?.sessionId);
         await this.session?.abort();
         this.push({ kind: "session_state", state: this.snapshot() });
         return { aborted: true };
@@ -449,7 +492,7 @@ export class AgentHost {
         if (!this.modelRuntime) throw new Error("runtime 尚未初始化");
         await this.modelRuntime.setRuntimeApiKey(cmd.provider, cmd.key);
         this.apiKeys[cmd.provider] = cmd.key;
-        if (!this.session) await this.openSession(undefined);
+        if (!this.session) await this.openSession(this.history?.getSessionFile());
         await this.emitModels();
         await this.emitProviders();
         return { ok: true };
@@ -462,6 +505,7 @@ export class AgentHost {
         return this.providerList();
 
       case "provider.save": {
+        this.assertNoRunningSessions();
         const cfg = await readModelsConfig(this.opts.agentDir);
         const prev = cfg.providers[cmd.id] ?? {};
         cfg.providers[cmd.id] = {
@@ -481,6 +525,7 @@ export class AgentHost {
       }
 
       case "provider.remove": {
+        this.assertNoRunningSessions();
         const cfg = await readModelsConfig(this.opts.agentDir);
         if (!cfg.providers[cmd.id]) throw new Error(`没有这个自定义渠道：${cmd.id}`);
         delete cfg.providers[cmd.id];
@@ -514,9 +559,12 @@ export class AgentHost {
     const resolver = this.pendingApprovals.get(requestId);
     if (!resolver) return;
     this.pendingApprovals.delete(requestId);
+    const pendingEvent = this.pendingApprovalEvents.get(requestId);
+    this.pendingApprovalEvents.delete(requestId);
     if (decision === "allow_session") {
       const req = this.lastRequest.get(requestId);
-      if (req && canReuseApproval(req.toolName, req.risk)) this.sessionAllowed.add(req.key);
+      const allowed = pendingEvent ? this.allowedForSession(pendingEvent.sessionId) : this.sessionAllowed;
+      if (req && canReuseApproval(req.toolName, req.risk)) allowed.add(req.key);
     }
     this.lastRequest.delete(requestId);
     resolver(decision !== "deny");
@@ -524,13 +572,29 @@ export class AgentHost {
 
   private lastRequest = new Map<string, { key: string; toolName: string; risk: ApprovalRequest["risk"] }>();
 
-  private cancelApprovals(): void {
-    for (const resolve of this.pendingApprovals.values()) resolve(false);
-    this.pendingApprovals.clear();
-    this.lastRequest.clear();
+  private allowedForSession(sessionId: string): Set<string> {
+    if (this.session?.sessionId === sessionId) return this.sessionAllowed;
+    for (const context of this.suspendedSessions.values()) if (context.session.sessionId === sessionId) return context.allowed;
+    return new Set();
   }
 
-  private askApproval(req: ApprovalRequest): Promise<boolean> {
+  private cancelApprovals(sessionId?: string): void {
+    for (const [requestId, resolve] of this.pendingApprovals) {
+      if (sessionId && this.pendingApprovalEvents.get(requestId)?.sessionId !== sessionId) continue;
+      resolve(false);
+      this.pendingApprovals.delete(requestId);
+      this.pendingApprovalEvents.delete(requestId);
+      this.lastRequest.delete(requestId);
+    }
+  }
+
+  private emitPendingApproval(sessionId: string): void {
+    for (const { sessionId: owner, event } of this.pendingApprovalEvents.values()) {
+      if (owner === sessionId) this.push({ kind: "approval_request", ...event }, sessionId);
+    }
+  }
+
+  private askApproval(req: ApprovalRequest, sessionId: string): Promise<boolean> {
     if (this.permissionMode === "full") return Promise.resolve(true);
     const requestId = randomUUID();
     this.lastRequest.set(requestId, {
@@ -540,27 +604,54 @@ export class AgentHost {
     });
     return new Promise<boolean>((resolve) => {
       this.pendingApprovals.set(requestId, resolve);
-      this.push({ kind: "approval_request", requestId, ...req });
+      const event = { requestId, ...req };
+      this.pendingApprovalEvents.set(requestId, { sessionId, event });
+      this.push({ kind: "approval_request", ...event }, sessionId);
     });
   }
 
   private async openSession(sessionPath?: string): Promise<void> {
-    const services = this.services;
-    if (!services) throw new Error("services 尚未初始化");
-
     const sessionsDir = path.join(this.opts.agentDir, "sessions");
     const sessionManager = sessionPath
       ? SessionManager.open(sessionPath)
       : SessionManager.create(this.opts.workspace, sessionsDir);
+    const key = sessionManager.getSessionFile() ?? sessionManager.getSessionId();
+
+    if (this.currentSessionKey === key && this.session) {
+      this.push({ kind: "session_state", state: this.snapshot() });
+      return;
+    }
+    this.suspendCurrentSession();
+
+    const suspended = this.suspendedSessions.get(key);
+    if (suspended) {
+      this.suspendedSessions.delete(key);
+      this.session = suspended.session;
+      this.services = suspended.services;
+      this.opts.workspace = suspended.workspace;
+      this.memory = suspended.memory;
+      this.sessionAllowed = suspended.allowed;
+      this.history = suspended.history;
+      this.unsub = suspended.unsub;
+      this.currentSessionKey = key;
+      this.push({ kind: "session_state", state: this.snapshot() });
+      this.emitPendingApproval(suspended.session.sessionId);
+      void this.emitSessions();
+      return;
+    }
 
     const available = await this.availableModelObjects();
-    // Session grants must not survive switching or reopening a session.
-    this.sessionAllowed.clear();
-    this.cancelApprovals();
-    await this.session?.abort();
-    this.unsub?.();
-    this.session?.dispose();
-    this.session = undefined;
+    this.sessionAllowed = new Set();
+    const workspace = sessionManager.getCwd();
+    const memory = { ...this.memory, workspaceFile: await this.prepareWorkspaceResources(workspace) };
+    const services = this.modelRuntime
+      ? await this.createServices(this.modelRuntime, workspace, memory, sessionManager.getSessionId(), this.sessionAllowed)
+      : undefined;
+    if (!services) throw new Error("services 尚未初始化");
+    this.opts.workspace = workspace;
+    this.memory = memory;
+    this.services = services;
+    this.currentSessionKey = key;
     this.history = undefined;
 
     if (!available.length) {
@@ -569,39 +660,56 @@ export class AgentHost {
       return;
     }
 
+    let scopedSession: AgentSession | undefined;
     const { session } = await createAgentSessionFromServices({
       services,
       sessionManager,
       tools: process.platform === "win32"
         ? ["read", "powershell", "edit", "write"]
         : ["read", "bash", "edit", "write"],
-      customTools: [memoryTool(this.memory, () => void this.reloadMemory())],
+      customTools: [memoryTool(this.memory, () => void this.reloadMemory(scopedSession))],
     });
 
+    scopedSession = session;
     await session.bindExtensions({});
     this.session = session;
-    this.unsub = session.subscribe((e) => this.onEvent(e));
+    const sessionWorkspace = workspace;
+    const sessionHistory = sessionManager;
+    this.unsub = session.subscribe((e) => this.onEvent(e, session, sessionWorkspace, sessionHistory));
     this.push({ kind: "session_state", state: this.snapshot() });
+    void this.emitSessions();
+  }
+
+  private suspendCurrentSession(): void {
+    const key = this.currentSessionKey;
+    if (!key || !this.session || !this.services) return;
+    this.suspendedSessions.set(key, {
+      session: this.session,
+      services: this.services,
+      workspace: this.opts.workspace,
+      memory: this.memory,
+      allowed: this.sessionAllowed,
+      history: this.history,
+      unsub: this.unsub,
+    });
+    this.session = undefined;
+    this.services = undefined;
+    this.history = undefined;
+    this.unsub = undefined;
+    this.currentSessionKey = null;
+    this.sessionAllowed = new Set();
   }
 
   private async switchWorkspace(dir: string, open = true): Promise<void> {
     const target = path.resolve(dir);
     if (target === this.opts.workspace) return;
+    this.suspendCurrentSession();
     const info = await fs.stat(target);
     if (!info.isDirectory()) throw new Error("工作区必须是文件夹");
     const memory = { ...this.memory, workspaceFile: await this.prepareWorkspaceResources(target) };
-    const services = await this.createServices(this.modelRuntime!, target, memory);
-    this.cancelApprovals();
-    await this.session?.abort();
-    this.sessionAllowed.clear();
-    this.unsub?.();
-    this.unsub = undefined;
-    this.session?.dispose();
-    this.session = undefined;
-    this.history = undefined;
     this.opts.workspace = target;
     this.memory = memory;
-    this.services = services;
+    this.services = undefined;
     if (open) {
       const recent = (await this.listSessions()).find((item) => path.resolve(item.cwd) === target);
       await this.openSession(recent?.path);
@@ -717,27 +825,35 @@ export class AgentHost {
       await this.session.reload();
       this.push({ kind: "session_state", state: this.snapshot() });
     } else await this.services?.resourceLoader.reload();
+    for (const context of this.suspendedSessions.values()) await context.session.reload();
   }
 
   private assertSkillsEditable(): void {
-    if (this.session?.isStreaming || this.session?.isCompacting) throw new Error("请等待当前任务结束或停止后，再更改 Skills");
+    if (this.session?.isStreaming || this.session?.isCompacting || [...this.suspendedSessions.values()].some(({ session }) => session.isStreaming || session.isCompacting)) {
+      throw new Error("请等待所有会话任务结束或停止后，再更改 Skills");
+    }
   }
 
   /** 记忆写入后重建 services，让新的记忆块进入 system prompt */
-  private async reloadMemory(): Promise<void> {
-    if (!this.session) return;
+  private async reloadMemory(session = this.session): Promise<void> {
+    if (!session) return;
     try {
-      await this.session.reload();
-      this.push({ kind: "session_state", state: this.snapshot() });
+      await session.reload();
+      const context = [...this.suspendedSessions.values()].find((item) => item.session === session);
+      const workspace = context?.workspace ?? this.opts.workspace;
+      this.push({ kind: "session_state", state: this.snapshot(session, workspace) }, session.sessionId);
     } catch {
       /* reload 失败不影响主流程，下次新建会话时生效 */
     }
   }
 
-  private onEvent(e: AgentSessionEvent): void {
+  private onEvent(e: AgentSessionEvent, source = this.session, workspace = this.opts.workspace, history = this.history): void {
+    const sessionId = source?.sessionId ?? history?.getSessionId() ?? "";
+    const pushForSession = (event: RuntimeEvent) => this.push(event, sessionId);
+    if (e.type === "agent_start") void this.emitSessions();
     switch (e.type) {
       case "auto_retry_start":
-        this.push({
+        pushForSession({
           kind: "retry",
           attempt: e.attempt,
           maxAttempts: e.maxAttempts,
@@ -746,31 +862,40 @@ export class AgentHost {
         });
         return;
       case "compaction_start":
-        this.push({ kind: "compaction", phase: "start", reason: e.reason });
+        pushForSession({ kind: "compaction", phase: "start", reason: e.reason });
         return;
       case "compaction_end":
-        this.push({ kind: "compaction", phase: "end", ok: !!e.result, reason: e.reason });
+        pushForSession({ kind: "compaction", phase: "end", ok: !!e.result, reason: e.reason });
         return;
       case "agent_settled":
-        this.push({ kind: "agent", payload: e as any });
-        this.push({ kind: "session_state", state: this.snapshot() });
+        pushForSession({ kind: "agent", payload: e as any });
+        pushForSession({ kind: "session_state", state: this.snapshot(source, workspace, history) });
+        if (source && source !== this.session) this.releaseCompletedBackgroundSession(source);
         // 首轮结束后会话标题才有内容，这里补一次列表刷新，否则侧栏一直显示「没有历史会话」
         void this.emitSessions();
         return;
       default:
-        this.push({ kind: "agent", payload: e as any });
+        pushForSession({ kind: "agent", payload: e as any });
     }
   }
 
-  private snapshot(): SessionSnapshot {
-    const s = this.session;
+  private releaseCompletedBackgroundSession(session: AgentSession): void {
+    const entry = [...this.suspendedSessions.entries()].find(([, context]) => context.session === session);
+    if (!entry) return;
+    const [key, context] = entry;
+    this.suspendedSessions.delete(key);
+    context.unsub?.();
+    context.session.dispose();
+  }
+
+  private snapshot(s = this.session, workspace = this.opts.workspace, history = this.history): SessionSnapshot {
     if (!s) {
       return {
-        sessionId: this.history?.getSessionId() ?? "",
-        sessionPath: this.history?.getSessionFile(),
-        title: this.history?.getSessionName(),
-        workspace: this.opts.workspace,
-        messages: this.history?.buildSessionContext().messages ?? [],
+        sessionId: history?.getSessionId() ?? "",
+        sessionPath: history?.getSessionFile(),
+        title: history?.getSessionName(),
+        workspace,
+        messages: history?.buildSessionContext().messages ?? [],
         thinkingLevel: "off",
         availableThinkingLevels: [],
         isStreaming: false,
@@ -780,24 +905,21 @@ export class AgentHost {
     let usage = EMPTY_USAGE;
     try {
       const stats = s.getSessionStats();
-      // contextUsage 在压缩后、下一次响应前是 null，退回用累计 token 粗估，避免长期显示 0%
-      const window = s.model?.contextWindow ?? 0;
-      const ctxTokens = stats.contextUsage?.tokens ?? stats.tokens.total;
-      const percent =
-        stats.contextUsage?.percent ??
-        (window > 0 && ctxTokens > 0 ? Math.min(100, (ctxTokens / window) * 100) : 0);
+      const context = stats.contextUsage;
       usage = {
         input: stats.tokens.input,
         output: stats.tokens.output,
         total: stats.tokens.total,
         cost: stats.cost,
-        contextPercent: percent,
+        contextTokens: context?.tokens ?? null,
+        contextWindow: context?.contextWindow ?? s.model?.contextWindow ?? 0,
+        contextPercent: context?.percent ?? null,
       };
     } catch {
       /* 统计失败不影响主流程 */
     }
     return {
-      workspace: this.opts.workspace,
+      workspace,
       messages: s.messages,
       sessionId: s.sessionId,
       sessionPath: s.sessionFile,
@@ -863,11 +985,20 @@ export class AgentHost {
           cwd: i.cwd,
           updatedAt: i.modified.getTime(),
           messageCount: i.messageCount,
+          isStreaming: this.isSessionStreaming(i.path),
         }))
         .sort((a, b) => b.updatedAt - a.updatedAt);
     } catch {
       return [];
     }
+  }
+
+  private isSessionStreaming(sessionPath: string): boolean {
+    if (this.session?.sessionFile && path.resolve(this.session.sessionFile) === path.resolve(sessionPath)) return this.session.isStreaming || this.session.isRetrying || this.session.isCompacting;
+    for (const [key, context] of this.suspendedSessions) {
+      if (path.resolve(key) === path.resolve(sessionPath)) return context.session.isStreaming || context.session.isRetrying || context.session.isCompacting;
+    }
+    return false;
   }
 
   private async emitSessions(): Promise<void> {
@@ -940,10 +1071,10 @@ export class AgentHost {
     this.push({ kind: "request_debug", state: { ...this.requestDebug } });
   }
 
-  private push(event: RuntimeEvent): void {
+  private push(event: RuntimeEvent, sessionId = this.session?.sessionId ?? ""): void {
     const envelope: Envelope = {
       seq: ++this.seq,
-      sessionId: this.session?.sessionId ?? "",
+      sessionId,
       ts: Date.now(),
       event,
     };

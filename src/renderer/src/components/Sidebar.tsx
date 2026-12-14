@@ -16,7 +16,6 @@ export function Sidebar() {
   const agentName = useStore((s) => s.agentName);
   const agentLogo = useStore((s) => s.agentLogo);
   const setView = useStore((s) => s.setView);
-  const models = useStore((s) => s.models);
   const workspace = useStore((s) => s.workspace);
   const workspaces = useStore((s) => s.workspaces);
   const switchWorkspace = useStore((s) => s.switchWorkspace);
@@ -38,7 +37,6 @@ export function Sidebar() {
       return { ...group, sessions: query && !matchesGroup ? children.filter((item) => item.title.toLowerCase().includes(query)) : children, visible: !query || matchesGroup || children.some((item) => item.title.toLowerCase().includes(query)) };
     }).filter((group) => group.visible);
   }, [workspaces, sessions, search]);
-  const available = models.filter((model) => model.available).length;
 
   useEffect(() => {
     if (!settingsMenuOpen && !contextMenu) return;
@@ -92,7 +90,8 @@ export function Sidebar() {
       <div className="sidebar-brand"><BrandMark logoUrl={agentLogo} /><span>{agentName}<small>YOUR PERSONAL AGENT</small></span></div>
       <button className="new-session" disabled={navigationBusy} onClick={() => { setContextMenu(null); setSettingsMenuOpen(false); void newSession(); }} title="在默认工作区新建对话"><Icon name="plus" size={17} /><span>新建对话</span></button>
       <nav className="primary-nav" aria-label="主导航">
-        <button className={view === "chat" ? "active" : ""} onClick={() => { setSettingsMenuOpen(false); setView("chat"); }}><Icon name="chat" /><span>工作台</span></button>
+        <button className={view === "dashboard" ? "active" : ""} onClick={() => { setSettingsMenuOpen(false); setView("dashboard"); }}><Icon name="spark" /><span>工作台</span></button>
+        <button className={view === "chat" ? "active" : ""} onClick={() => { setSettingsMenuOpen(false); setView("chat"); }}><Icon name="chat" /><span>对话</span></button>
       </nav>
       <div className="sidebar-section-title workspace-section-title"><span>工作区</span><button className="icon-button" disabled={navigationBusy} onClick={() => void pickWorkspace()} title="添加工作区" aria-label="添加工作区"><Icon name="plus" size={14} /></button></div>
       <label className="session-search"><Icon name="search" size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索工作区或对话" /></label>
@@ -110,15 +109,13 @@ export function Sidebar() {
             </div>
             {expanded && <div className="workspace-children">
               {blankActive && !search && <div className={`session-item blank-session ${view === "chat" ? "active" : ""}`}><span className="session-title">新对话</span><span className="session-meta">等待你的想法</span></div>}
-              {group.sessions.map((item) => <button key={item.path} disabled={navigationBusy} className={`session-item ${item.path === activePath && view === "chat" ? "active" : ""}`} onClick={() => { setSettingsMenuOpen(false); setContextMenu(null); void openSession(item.path); }} onContextMenu={(event) => showContext(event, { kind: "session", session: item })} title={item.title}><span className="session-title">{item.title}</span><span className="session-meta">{formatDay(item.updatedAt)}</span></button>)}
+              {group.sessions.map((item) => <button key={item.path} disabled={navigationBusy} className={`session-item ${item.path === activePath && view === "chat" ? "active" : ""}`} onClick={() => { setSettingsMenuOpen(false); setContextMenu(null); void openSession(item.path); }} onContextMenu={(event) => showContext(event, { kind: "session", session: item })} title={item.title}><span className="session-title">{item.isStreaming && <i className="session-running-indicator" />} {item.title}</span><span className="session-meta">{item.isStreaming ? "后台运行中" : formatDay(item.updatedAt)}</span></button>)}
               {!group.sessions.length && !blankActive && <div className="workspace-empty">{search ? "没有匹配的对话" : "右键工作区，新建对话"}</div>}
             </div>}
           </section>;
         })}
       </div>
       <div className="sidebar-bottom">
-        <div className="workspace-card"><span className="workspace-card-icon"><Icon name="folder" size={15} /></span><span><strong>当前工作区</strong><small>{shortPath(workspace)}</small></span><i className="workspace-dot" /></div>
-        <div className="sidebar-usage"><div><span>本轮上下文</span><strong>{formatPercent(session?.usage.contextPercent ?? 0)}</strong></div><div className="usage-track"><i style={{ width: `${Math.min(100, session?.usage.contextPercent ?? 0)}%` }} /></div><small>{formatTokens(session?.usage.total ?? 0)} tokens <span>{available ? `${available} 个模型可用` : "未连接模型"}</span></small></div>
         <div className="settings-menu-anchor" ref={settingsMenuRef}>
           {settingsMenuOpen && <div id="settings-menu" className="settings-popover" role="menu" aria-label="设置目录">
             <div className="settings-popover-heading">设置</div>
@@ -144,7 +141,4 @@ export function Sidebar() {
   );
 }
 
-function shortPath(value: string): string { const parts = value.split(/[\\/]/).filter(Boolean); return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : value || "未设置"; }
-function formatTokens(value: number): string { return value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)}M` : value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value); }
-function formatPercent(value: number): string { return !Number.isFinite(value) || value <= 0 ? "0%" : value < 1 ? "<1%" : `${Math.round(value)}%`; }
 function formatDay(ts: number): string { const date = new Date(ts); const today = new Date(); return date.toDateString() === today.toDateString() ? `今天 ${date.getHours().toString().padStart(2, "0")}:${date.getMinutes().toString().padStart(2, "0")}` : `${date.getMonth() + 1}月${date.getDate()}日`; }

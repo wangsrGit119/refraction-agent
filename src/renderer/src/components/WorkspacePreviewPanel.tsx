@@ -128,7 +128,7 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
   );
 }
 
-function OfflineHtmlPreview({ dataUrl, name }: { dataUrl: string; name: string }) {
+export function OfflineHtmlPreview({ dataUrl, name }: { dataUrl: string; name: string }) {
   const srcDoc = useMemo(() => prepareOfflineHtml(dataUrl), [dataUrl]);
   return <iframe
     key={name}

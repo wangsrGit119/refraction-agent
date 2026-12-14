@@ -96,7 +96,7 @@ interface Store {
   retryNotice: string | null;
   error: string | null;
   settingsOpen: boolean;
-  view: "chat" | "models" | "logs" | "agent" | "skills" | "workspace-settings" | "appearance-settings";
+  view: "dashboard" | "chat" | "models" | "logs" | "agent" | "skills" | "workspace-settings" | "appearance-settings";
   globalSkills: SkillInfo[];
   skillDirectory: string;
   skillDiagnostics: string[];
@@ -201,7 +201,7 @@ export const useStore = create<Store>((set, get) => ({
   retryNotice: null,
   error: null,
   settingsOpen: false,
-  view: "chat",
+  view: "dashboard",
   globalSkills: [],
   skillDirectory: "",
   skillDiagnostics: [],
@@ -211,7 +211,7 @@ export const useStore = create<Store>((set, get) => ({
   attachments: [],
   requestDebug: { enabled: false, entries: [], limit: 200 },
   permissionMode: "default",
-  workspacePreviewOpen: true,
+  workspacePreviewOpen: false,
   workspacePreviewFile: null,
   workspacePreviewWidth: initialWorkspacePreviewWidth(),
 
@@ -221,6 +221,9 @@ export const useStore = create<Store>((set, get) => ({
     lastSeq = env.seq;
 
     const event = env.event;
+    const activeSessionId = get().session?.sessionId;
+    const sessionScoped = event.kind === "agent" || event.kind === "session_state" || event.kind === "approval_request" || event.kind === "retry" || event.kind === "compaction" || event.kind === "error";
+    if (sessionScoped && env.sessionId && env.sessionId !== activeSessionId) return;
 
     switch (event.kind) {
       case "request_debug":
@@ -583,7 +586,7 @@ function transcriptPatch(state: SessionSnapshot): Pick<Store, "messages" | "tool
     for (const part of Array.isArray(raw.content) ? raw.content : []) {
       if (part.type === "toolCall") tools[part.id] = {
         toolCallId: part.id, messageId: messages[index]?.id, messageTs: Number(raw.timestamp ?? 0), toolName: part.name, args: part.arguments,
-        status: "done", startedAt: raw.timestamp ?? 0,
+        status: state.isStreaming ? "running" : "done", startedAt: raw.timestamp ?? 0,
       };
     }
     if (raw.role === "toolResult" && tools[raw.toolCallId]) {
