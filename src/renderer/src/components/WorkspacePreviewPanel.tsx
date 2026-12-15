@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import DocViewer, { DocViewerRenderers, HTMLRenderer, MSDocRenderer } from "@cyntler/react-doc-viewer";
 import "@cyntler/react-doc-viewer/dist/index.css";
-import type { WorkspaceFileEntry, WorkspaceFilePreview } from "@shared/ipc";
+import { CommandSchema, type WorkspaceFileEntry, type WorkspaceFilePreview } from "@shared/ipc";
 import { useStore } from "../store";
 import { Icon } from "./Icon";
+import { dashboardDataScript } from "../dashboard-data-bridge";
+import { t } from "../i18n";
 
 const renderers = DocViewerRenderers.filter((renderer) => renderer !== MSDocRenderer && renderer !== HTMLRenderer);
 
@@ -13,6 +15,7 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
   const selectFile = useStore((s) => s.selectWorkspacePreviewFile);
   const close = useStore((s) => s.closeWorkspacePreview);
   const navigationBusy = useStore((s) => s.navigationBusy);
+  const language = useStore((s) => s.language);
   const [directory, setDirectory] = useState(".");
   const [entries, setEntries] = useState<WorkspaceFileEntry[]>([]);
   const [preview, setPreview] = useState<WorkspaceFilePreview | null>(null);
@@ -73,8 +76,9 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
   }] : [], [preview]);
   const config = useMemo(() => ({
     header: { disableHeader: true },
-    noRenderer: { overrideComponent: () => <div className="workspace-preview-empty">此格式没有内置预览。<OpenFileButton path={selectedFile} onBusy={setOpening} onError={setError} opening={opening} /></div> },
-  }), [selectedFile, opening]);
+    loadingRenderer: { overrideComponent: () => <div className="workspace-preview-empty">{t("正在读取…", "Reading…")}</div> },
+    noRenderer: { overrideComponent: () => <div className="workspace-preview-empty">{t("此格式没有内置预览。")}<OpenFileButton path={selectedFile} onBusy={setOpening} onError={setError} opening={opening} /></div> },
+  }), [selectedFile, opening, language]);
 
   function goBack() {
     if (selectedFile) {
@@ -90,13 +94,13 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
   }
 
   return (
-    <aside className="workspace-preview" style={{ flexBasis: `${width}px` }} aria-label="工作区文件预览">
+    <aside className="workspace-preview" style={{ flexBasis: `${width}px` }} aria-label={t("工作区文件预览")}>
       <header className="workspace-preview-head">
-        <div className="workspace-preview-title"><Icon name="folder" size={16} /><strong>工作区文件</strong></div>
+        <div className="workspace-preview-title"><Icon name="folder" size={16} /><strong>{t("工作区文件")}</strong></div>
         <div className="workspace-preview-actions">
-          <button className="icon-button" onClick={goBack} disabled={!selectedFile && directory === "."} title={selectedFile ? "返回文件列表" : "上一级文件夹"} aria-label={selectedFile ? "返回文件列表" : "上一级文件夹"}><Icon name="back" size={15} /></button>
-          <button className="icon-button" onClick={() => setRefreshKey((value) => value + 1)} disabled={listing || !!selectedFile} title="刷新" aria-label="刷新文件列表"><Icon name="refresh" size={14} /></button>
-          <button className="icon-button" onClick={close} title="关闭预览" aria-label="关闭预览"><Icon name="close" size={15} /></button>
+          <button className="icon-button" onClick={goBack} disabled={!selectedFile && directory === "."} title={selectedFile ? t("返回文件列表") : t("上一级文件夹")} aria-label={selectedFile ? t("返回文件列表") : t("上一级文件夹")}><Icon name="back" size={15} /></button>
+          <button className="icon-button" onClick={() => setRefreshKey((value) => value + 1)} disabled={listing || !!selectedFile} title={t("刷新")} aria-label={t("刷新文件列表")}><Icon name="refresh" size={14} /></button>
+          <button className="icon-button" onClick={close} title={t("关闭预览")} aria-label={t("关闭预览")}><Icon name="close" size={15} /></button>
         </div>
         <div className="workspace-preview-path" title={workspace}>{workspace}</div>
       </header>
@@ -104,18 +108,18 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
       {selectedFile ? <>
         <div className="workspace-preview-file-title"><Icon name="file" size={15} /><span title={preview?.path ?? selectedFile}>{preview?.path ?? selectedFile}</span></div>
         <div className="workspace-preview-content">
-          {reading && <div className="workspace-preview-empty">正在读取…</div>}
-          {!reading && error && <div className="workspace-preview-empty error-text">{error}</div>}
-          {!reading && preview?.kind === "unsupported" && <div className="workspace-preview-empty">{preview.message}<OpenFileButton path={selectedFile} onBusy={setOpening} onError={setError} opening={opening} /></div>}
+          {reading && <div className="workspace-preview-empty">{t("正在读取…", "Reading…")}</div>}
+          {!reading && error && <div className="workspace-preview-empty error-text">{t(error)}</div>}
+          {!reading && preview?.kind === "unsupported" && <div className="workspace-preview-empty">{preview.message && t(preview.message)}<OpenFileButton path={selectedFile} onBusy={setOpening} onError={setError} opening={opening} /></div>}
           {!reading && preview?.kind === "document" && htmlPreview && <OfflineHtmlPreview dataUrl={preview.dataUrl!} name={preview.name} />}
-          {!reading && preview?.kind === "document" && !htmlPreview && documents.length > 0 && <DocViewer className="workspace-doc-viewer" style={{ width: "100%", height: "100%" }} documents={documents} pluginRenderers={renderers} config={config} />}
+          {!reading && preview?.kind === "document" && !htmlPreview && documents.length > 0 && <DocViewer className="workspace-doc-viewer" style={{ width: "100%", height: "100%" }} documents={documents} pluginRenderers={renderers} config={config} language={language === "en" ? "en" : undefined} />}
         </div>
       </> : <>
-        <div className="workspace-preview-directory" title={directory === "." ? workspace : directory}>{directory === "." ? "当前工作区" : directory}</div>
+        <div className="workspace-preview-directory" title={directory === "." ? workspace : directory}>{directory === "." ? t("当前工作区") : directory}</div>
         <div className="workspace-preview-list">
-          {listing && <div className="workspace-preview-empty">正在读取文件夹…</div>}
-          {!listing && error && <div className="workspace-preview-empty error-text">{error}</div>}
-          {!listing && !error && entries.length === 0 && <div className="workspace-preview-empty">这个文件夹是空的</div>}
+          {listing && <div className="workspace-preview-empty">{t("正在读取文件夹…")}</div>}
+          {!listing && error && <div className="workspace-preview-empty error-text">{t(error)}</div>}
+          {!listing && !error && entries.length === 0 && <div className="workspace-preview-empty">{t("这个文件夹是空的")}</div>}
           {!listing && entries.map((entry) => <button key={entry.path} className="workspace-preview-entry" onClick={() => entry.kind === "directory" ? setDirectory(entry.path) : selectFile(entry.path)}>
             <Icon name={entry.kind === "directory" ? "folder" : "file"} size={15} />
             <span title={entry.name}>{entry.name}</span>
@@ -128,32 +132,77 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
   );
 }
 
-export function OfflineHtmlPreview({ dataUrl, name }: { dataUrl: string; name: string }) {
-  const srcDoc = useMemo(() => prepareOfflineHtml(dataUrl), [dataUrl]);
+export function OfflineHtmlPreview({ dataUrl, name, dashboardWorkspace }: { dataUrl: string; name: string; dashboardWorkspace?: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const channel = useMemo(() => crypto.randomUUID(), [dataUrl, dashboardWorkspace]);
+  const srcDoc = useMemo(() => prepareOfflineHtml(dataUrl, dashboardWorkspace ? dashboardDataScript(channel) : ""), [dataUrl, dashboardWorkspace, channel]);
+  useEffect(() => {
+    if (!dashboardWorkspace) return;
+    const inFlight = new Set<string>();
+    const responses = new Map<string, Record<string, unknown>>();
+    const receive = (event: MessageEvent) => {
+      const source = frame.current?.contentWindow;
+      const data = event.data;
+      if (!source || event.source !== source || event.origin !== "null" || data?.type !== "refraction-dashboard:request" || data.channel !== channel) return;
+      if (typeof data.id !== "string" || data.id.length > 100 || !["get", "set", "delete", "keys"].includes(data.action)) return;
+      const cached = responses.get(data.id);
+      if (cached) { source.postMessage(cached, "*"); return; }
+      if (inFlight.has(data.id)) return;
+      inFlight.add(data.id);
+      void (async () => {
+        let reply: Record<string, unknown>;
+        try {
+          if (useStore.getState().defaultWorkspace !== dashboardWorkspace) throw new Error(t("默认工作区已切换，请刷新工作台", "The default workspace changed. Reload the dashboard."));
+          const command = CommandSchema.parse(data.action === "keys"
+            ? { type: "dashboard.data.keys", workspace: dashboardWorkspace }
+            : data.action === "get"
+              ? { type: "dashboard.data.get", workspace: dashboardWorkspace, key: data.key }
+              : data.action === "delete"
+                ? { type: "dashboard.data.delete", workspace: dashboardWorkspace, key: data.key }
+                : { type: "dashboard.data.set", workspace: dashboardWorkspace, key: data.key, value: data.value });
+          const value = await window.refractionAgent.invoke(command);
+          reply = { type: "refraction-dashboard:reply", channel, id: data.id, ok: true, value };
+        } catch (error) {
+          reply = { type: "refraction-dashboard:reply", channel, id: data.id, ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+        inFlight.delete(data.id);
+        responses.set(data.id, reply);
+        if (responses.size > 64) responses.delete(responses.keys().next().value!);
+        source.postMessage(reply, "*");
+      })();
+    };
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [channel, dashboardWorkspace]);
   return <iframe
+    ref={frame}
     key={name}
     id="workspace-html-preview"
     className="workspace-html-preview"
     title={name}
     srcDoc={srcDoc}
-    sandbox="allow-scripts"
+    sandbox="allow-scripts allow-forms"
     referrerPolicy="no-referrer"
   />;
 }
 
-function prepareOfflineHtml(dataUrl: string): string {
+function prepareOfflineHtml(dataUrl: string, extraHead = ""): string {
   const comma = dataUrl.indexOf(",");
-  if (comma < 0) throw new Error("HTML 文件内容无效");
+  if (comma < 0) throw new Error(t("HTML 文件内容无效", "Invalid HTML file content"));
   const encoded = dataUrl.slice(comma + 1);
   const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
   const html = new TextDecoder("utf-8").decode(bytes);
   const head = `
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: data:; style-src 'unsafe-inline' blob: data:; img-src blob: data:; font-src blob: data:; media-src blob: data:; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'">
+    <script>document.addEventListener('submit', event => {
+      const method = event.submitter?.getAttribute('formmethod') ?? event.target.getAttribute('method') ?? 'get';
+      if (method.toLowerCase() !== 'dialog') event.preventDefault();
+    }, true);</script>
     <style id="refraction-agent-adaptive-html">
       *, *::before, *::after { box-sizing: border-box !important; max-width: 100% !important; }
       html, body { width: 100% !important; min-width: 0 !important; max-width: none !important; height: 100% !important; min-height: 100% !important; margin: 0 !important; }
       body { overflow-x: hidden !important; }
-    </style>`;
+    </style>${extraHead}`;
   if (/<head(?:\s[^>]*)?>/i.test(html)) return html.replace(/<head(?:\s[^>]*)?>/i, (tag) => `${tag}${head}`);
   if (/<html(?:\s[^>]*)?>/i.test(html)) return html.replace(/<html(?:\s[^>]*)?>/i, (tag) => `${tag}<head>${head}</head>`);
   return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
@@ -166,7 +215,7 @@ function OpenFileButton({ path, onBusy, onError, opening }: { path: string | nul
     void window.refractionAgent.invoke({ type: "workspace.file.open", path })
       .catch((err: unknown) => onError(err instanceof Error ? err.message : String(err)))
       .finally(() => onBusy(false));
-  }}>{opening ? "正在打开…" : "用系统应用打开"}</button>;
+  }}>{opening ? t("正在打开…") : t("用系统应用打开")}</button>;
 }
 
 function extension(fileName: string): string {

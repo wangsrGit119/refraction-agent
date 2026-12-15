@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { CommandSchema, DEFAULT_DASHBOARD_FILE, type Command, type SessionSnapshot, type SessionSummary } from "@shared/ipc";
 import type { Store } from "./store.js";
 import type { Supervisor } from "./supervisor.js";
@@ -10,6 +11,7 @@ export function registerIpc(
   supervisor: Supervisor,
   getWindow: () => BrowserWindow | null,
 ): void {
+  let dashboardDataQueue: Promise<void> = Promise.resolve();
   ipcMain.handle("refraction-agent:cmd", async (_event, raw: unknown) => {
     const parsed = CommandSchema.safeParse(raw);
     if (!parsed.success) throw new Error("非法命令");
@@ -31,7 +33,7 @@ export function registerIpc(
         const win = getWindow();
         if (!win) return null;
         const selected = await dialog.showOpenDialog(win, {
-          title: "导入 Skill 文件夹（包含 SKILL.md）",
+          title: store.language === "en" ? "Import Skill folder (containing SKILL.md)" : "导入 Skill 文件夹（包含 SKILL.md）",
           properties: ["openDirectory"],
         });
         const source = selected.filePaths[0];
@@ -44,7 +46,7 @@ export function registerIpc(
         const win = getWindow();
         if (!win) return [];
         const selected = await dialog.showOpenDialog(win, {
-          title: "添加文件到对话",
+          title: store.language === "en" ? "Add files to chat" : "添加文件到对话",
           properties: ["openFile", "multiSelections"],
         });
         if (selected.canceled) return [];
@@ -81,6 +83,7 @@ export function registerIpc(
           agentLogo: store.agentLogoDataUrl,
           credentials: Object.keys(store.getCredentials()),
           fontScale: store.fontScale,
+          language: store.language,
         };
       }
 
@@ -89,6 +92,9 @@ export function registerIpc(
         getWindow()?.webContents.setZoomFactor(fontScale / 100);
         return { fontScale };
       }
+
+      case "ui.language.set":
+        return { language: store.setLanguage(cmd.language) };
 
       case "agent.name.set": {
         const agentName = store.setAgentName(cmd.name);
@@ -101,9 +107,9 @@ export function registerIpc(
         const win = getWindow();
         if (!win) return null;
         const selected = await dialog.showOpenDialog(win, {
-          title: "选择智能体 Logo",
+          title: store.language === "en" ? "Choose agent logo" : "选择智能体 Logo",
           properties: ["openFile"],
-          filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
+          filters: [{ name: store.language === "en" ? "Images" : "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
         });
         const picked = selected.filePaths[0];
         if (selected.canceled || !picked) return null;
@@ -166,7 +172,7 @@ export function registerIpc(
         const win = getWindow();
         if (!win) return null;
         const result = await dialog.showOpenDialog(win, {
-          title: "选择工作目录",
+          title: store.language === "en" ? "Choose workspace folder" : "选择工作目录",
           properties: ["openDirectory", "createDirectory"],
         });
         const picked = result.filePaths[0];
@@ -191,7 +197,7 @@ export function registerIpc(
         const win = getWindow();
         if (!win) return null;
         const result = await dialog.showOpenDialog(win, {
-          title: "选择新对话的默认工作区",
+          title: store.language === "en" ? "Choose default workspace for new chats" : "选择新对话的默认工作区",
           properties: ["openDirectory", "createDirectory"],
         });
         const picked = result.filePaths[0];
@@ -243,6 +249,42 @@ export function registerIpc(
           throw error;
         }
         return readWorkspaceFile(store.defaultWorkspace, DEFAULT_DASHBOARD_FILE);
+      }
+
+      case "dashboard.data.get":
+      case "dashboard.data.keys":
+      case "dashboard.data.set":
+      case "dashboard.data.delete": {
+        if (path.resolve(cmd.workspace) !== path.resolve(store.defaultWorkspace)) throw new Error("默认工作区已切换，请刷新工作台");
+        const previous = dashboardDataQueue;
+        let release!: () => void;
+        dashboardDataQueue = new Promise<void>((resolve) => { release = resolve; });
+        await previous;
+        try {
+          if (path.resolve(cmd.workspace) !== path.resolve(store.defaultWorkspace)) throw new Error("默认工作区已切换，请刷新工作台");
+          const file = await dashboardDataFile(cmd.workspace);
+          const data = await readDashboardData(file);
+          if (cmd.type === "dashboard.data.keys") return Object.keys(data);
+          if (cmd.type === "dashboard.data.get") return Object.hasOwn(data, cmd.key) ? data[cmd.key] : null;
+          if (cmd.type === "dashboard.data.delete") {
+            delete data[cmd.key];
+            await writeDashboardData(file, data);
+            return { deleted: true };
+          }
+
+          let encoded: string;
+          try { encoded = JSON.stringify(cmd.value); }
+          catch { throw new Error("工作台数据必须是可保存的 JSON 值"); }
+          if (encoded === undefined || Buffer.byteLength(encoded, "utf8") > 256 * 1024) {
+            throw new Error("单条工作台数据不能超过 256 KB，且必须是 JSON 值");
+          }
+          if (!Object.hasOwn(data, cmd.key) && Object.keys(data).length >= 2000) throw new Error("工作台最多保存 2000 条数据");
+          data[cmd.key] = JSON.parse(encoded) as unknown;
+          await writeDashboardData(file, data);
+          return { saved: true };
+        } finally {
+          release();
+        }
       }
 
       case "workspace.file.open": {
@@ -297,6 +339,64 @@ async function resolveWorkspacePath(workspace: string, requested: string): Promi
     throw new Error("只能预览当前工作区内的文件");
   }
   return { root, target };
+}
+
+const DASHBOARD_DATA_LIMIT = 5 * 1024 * 1024;
+const DASHBOARD_DATA_KEY = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+
+async function dashboardDataFile(workspace: string): Promise<string> {
+  const root = await fs.realpath(workspace);
+  const rootInfo = await fs.stat(root);
+  if (!rootInfo.isDirectory()) throw new Error("默认工作区必须是文件夹");
+  let parent = root;
+  for (const name of [".refraction-agent", "dashboard"]) {
+    const child = path.join(parent, name);
+    try { await fs.mkdir(child, { mode: 0o700 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    const info = await fs.lstat(child);
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("工作台数据目录不能是符号链接");
+    parent = child;
+  }
+  return path.join(parent, "data.json");
+}
+
+async function readDashboardData(file: string): Promise<Record<string, unknown>> {
+  let info;
+  try { info = await fs.lstat(file); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return Object.create(null) as Record<string, unknown>;
+    throw error;
+  }
+  if (!info.isFile() || info.isSymbolicLink()) throw new Error("工作台数据文件必须是普通文件");
+  if (info.size > DASHBOARD_DATA_LIMIT) throw new Error("工作台数据文件超过 5 MB");
+  let parsed: unknown;
+  try { parsed = JSON.parse(await fs.readFile(file, "utf8")); }
+  catch { throw new Error("工作台数据文件格式损坏，请检查 .refraction-agent/dashboard/data.json"); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || (parsed as { version?: unknown }).version !== 1) {
+    throw new Error("工作台数据文件格式不受支持");
+  }
+  const values = (parsed as { values?: unknown }).values;
+  if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("工作台数据文件缺少数据对象");
+  const result = Object.create(null) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(values)) {
+    if (!DASHBOARD_DATA_KEY.test(key)) throw new Error("工作台数据包含无效键名");
+    result[key] = value;
+  }
+  if (Object.keys(result).length > 2000) throw new Error("工作台数据条目超过 2000 条");
+  return result;
+}
+
+async function writeDashboardData(file: string, values: Record<string, unknown>): Promise<void> {
+  const content = JSON.stringify({ version: 1, values }, null, 2);
+  if (Buffer.byteLength(content, "utf8") > DASHBOARD_DATA_LIMIT) throw new Error("工作台数据总量不能超过 5 MB");
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temporary, `${content}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+    await fs.rename(temporary, file);
+  } catch (error) {
+    await fs.rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 async function listWorkspaceFiles(workspace: string, requested: string) {

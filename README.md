@@ -13,6 +13,9 @@ Refraction Agent 是一个本地运行的桌面 AI 工作台，适用于 macOS�
 - 流式回答和工具执行进度，显示正在生成或修改的文件及行数。
 - 右侧工作区浏览器和文件预览；本地 HTML 在禁用网络访问的沙箱中运行。
 - 全局 Skills 管理：导入、启用、停用和移除；工作区 Skills 放在 `.refraction-agent/skills/`。
+- 内置 Skills：界面设计、UI 规范检查、完成前验证；支持离线使用，可单独停用。
+- 资料库：按工作、学习、生活、健康、财务和其他分类浏览本地 Markdown；表达保存意图时由内置 Skill 自动归档。
+- 简体中文和 English 界面切换，选择即时生效并保存在本机。
 - 可选的项目记忆，保存在 `.refraction-agent/MEMORY.md`；全局凭据保存在应用数据目录。
 - 风险分级的工具操作确认，可切换默认确认与完全授权模式。
 - 请求诊断日志默认关闭，开启后不记录聊天正文、API Key 或请求头。
@@ -58,22 +61,29 @@ npm run mock-llm
 
 ## 工作区与 Skills
 
-工作台固定读取默认工作区根目录中的 `personal-dashboard.html`。文件不存在时会显示生成引导，可点击“去对话中生成”在默认工作区新建对话并填入参考提示词，修改后发送。也可以自行要求 Agent 创建或修改这个文件。返回工作台或点击“刷新面板”即可查看，HTML 支持离线脚本交互，浏览器持久化存储和网络访问不可用。
+工作台固定读取默认工作区根目录中的 `personal-dashboard.html`。文件不存在时会显示生成引导，可点击“生成我的工作台”在默认工作区新建对话并填入参考提示词；已有工作台可点击“调整”，让 Agent 先读取并保留现有布局和数据后再修改。HTML 支持离线脚本交互，不能访问网络或浏览器存储；应用注入 `window.dashboardData` 异步接口用于持久化数据：`get(key)`、`set(key, value)`、`delete(key)` 和 `keys()`。数据以 JSON 保存在 `.refraction-agent/dashboard/data.json`，刷新或重启后仍保留。键名仅支持字母、数字及 `._:-`，单项上限 256 KB，总量上限 5 MB，最多 2000 项。
+
+可在“设置 → 工作区”选择系统中的任意文件夹作为新建对话的默认目录，也可以恢复到应用默认目录；现有对话和文件不会移动。“设置 → 显示与字体”可调节应用整体字号，也可在简体中文与 English 之间切换，重启后会保留选择。Windows 安装向导提供安装目录选择页。
 
 每个工作区初始化时会创建 `.refraction-agent/`。目录结构如下：
-
-可在“设置 → 工作区”选择系统中的任意文件夹作为新建对话的默认目录，也可以恢复到应用默认目录；现有对话和文件不会移动。“设置 → 显示与字体”可调节应用整体字号。Windows 安装向导提供安装目录选择页。
 
 ```text
 your-workspace/
 └── .refraction-agent/
     ├── MEMORY.md
+    ├── dashboard/
+    │   └── data.json
+    ├── 资料库/
+    │   └── 类别/
+    │       └── YYYY-MM-DD-short-title.md
     └── skills/
         └── skill-name/
             └── SKILL.md
 ```
 
-Skill 使用 Agent Skills 格式：在独立目录中放置带 YAML frontmatter 的 `SKILL.md`，至少包含 `name` 和 `description`。全局 Skills 可在应用的“设置 → Skills”中导入；工作区中同名 Skill 优先。项目记忆与 Skills 是普通文件，可以自行检查、备份或纳入版本控制。只有你信任其内容时才使用第三方 Skill。
+Skill 使用 Agent Skills 格式：在独立目录中放置带 YAML frontmatter 的 `SKILL.md`，至少包含 `name` 和 `description`。首批随应用离线提供 Anthropic 的界面设计 Skill、Vercel 的 UI 规范检查 Skill、Superpowers 的完成前验证 Skill，以及自动整理对话内容的资料库 Skill；可在侧栏独立的“Skills”页面中启用或停用，内置项不可删除。资料库内容保存在当前工作区 `资料库/<类别>/YYYY-MM-DD-short-title.md`，使用 UTF-8 Markdown，按工作、学习、生活、健康、财务和其他分类。表达加入或保存到资料库的意图时，Agent 会根据对话上下文自动选择资料库 Skill，无需手动添加。你也可以导入其他全局 Skills；工作区中同名 Skill 优先。项目记忆与 Skills 是普通文件，可以自行检查、备份或纳入版本控制。只有你信任其内容时才使用第三方 Skill。技能来源与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+Pi SDK 默认启用上下文自动压缩。当前 SDK 设置在估算上下文超过模型上限减去 16,384 tokens 时触发压缩，并尽量保留最近 20,000 tokens；压缩摘要写入当前会话记录。它与长期记忆分开：工作区记忆保存在 `.refraction-agent/MEMORY.md`，全局记忆保存在应用数据目录的 `memory/MEMORY.md`，两者作为背景加入系统提示词，每份最多注入 6,000 个字符。工作区记忆优先于全局记忆，用户当前指令优先级最高。
 
 仓库提供了一个可导入的[代码审查 Skill 示例](examples/skills/code-review/SKILL.md)。
 

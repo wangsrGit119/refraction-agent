@@ -8,6 +8,9 @@ import { SettingsLayout } from "./SettingsLayout";
 import { BrandMark, Icon, type IconName } from "./Icon";
 import { WorkspacePreviewPanel } from "./WorkspacePreviewPanel";
 import { DashboardPanel } from "./DashboardPanel";
+import { SkillSettings } from "./SkillSettings";
+import { LibraryPanel } from "./LibraryPanel";
+import { t } from "../i18n";
 
 export function App() {
   const bootstrap = useStore((s) => s.bootstrap);
@@ -30,6 +33,8 @@ export function App() {
   const workspacePreviewWidth = useStore((s) => s.workspacePreviewWidth);
   const setWorkspacePreviewWidth = useStore((s) => s.setWorkspacePreviewWidth);
   const toggleWorkspacePreview = useStore((s) => s.toggleWorkspacePreview);
+  const language = useStore((s) => s.language);
+  void language;
 
   useEffect(() => { document.title = agentName; }, [agentName]);
 
@@ -44,7 +49,7 @@ export function App() {
   const heading = session?.title;
   const displayedWorkspace = view === "dashboard" ? defaultWorkspace : workspace;
   const welcome = messages.length === 0 && !streaming && !session?.isStreaming;
-  const pageTitle = view === "dashboard" ? "工作台" : view === "models" ? "设置 / 模型与渠道" : view === "logs" ? "设置 / 请求日志" : view === "agent" ? "设置 / 智能体资料" : view === "skills" ? "设置 / Skills" : view === "workspace-settings" ? "设置 / 工作区" : view === "appearance-settings" ? "设置 / 显示与字体" : heading || "对话";
+  const pageTitle = view === "dashboard" ? t("工作台") : view === "library" ? t("资料库") : view === "skills" ? "Skills" : view === "models" ? `${t("设置")} / ${t("模型与渠道")}` : view === "logs" ? `${t("设置")} / ${t("请求日志")}` : view === "agent" ? `${t("设置")} / ${t("智能体资料")}` : view === "workspace-settings" ? `${t("设置")} / ${t("工作区")}` : view === "appearance-settings" ? `${t("设置")} / ${t("显示与字体")}` : heading || t("对话");
 
   return (
     <div className="app">
@@ -52,16 +57,16 @@ export function App() {
       <main className="main">
         <header className="titlebar">
           <div className="titlebar-inner">
-            <div className="header-location"><Icon name={view === "dashboard" ? "spark" : view === "models" ? "models" : view === "logs" ? "logs" : view === "workspace-settings" ? "folder" : view === "appearance-settings" ? "settings" : view === "agent" || view === "skills" ? "spark" : "chat"} /><span>{pageTitle}</span></div>
+            <div className="header-location"><Icon name={view === "dashboard" ? "dashboard" : view === "library" ? "library" : view === "skills" ? "skills" : view === "models" ? "models" : view === "logs" ? "logs" : view === "workspace-settings" ? "folder" : view === "appearance-settings" ? "settings" : view === "agent" ? "spark" : "chat"} /><span>{pageTitle}</span></div>
             <div className="spacer" />
-            {view === "chat" && <button className={`preview-toggle ${workspacePreviewOpen ? "active" : ""}`} onClick={toggleWorkspacePreview} disabled={navigationBusy} aria-label={workspacePreviewOpen ? "关闭文件预览" : "打开工作区文件预览"} title={navigationBusy ? "正在切换工作区" : "预览当前工作区文件"}><Icon name="folder" size={15} /><span>文件</span></button>}
-            <span className="workspace-indicator" title={displayedWorkspace}><Icon name="folder" size={14} />{displayedWorkspace === defaultWorkspace ? "默认工作区" : displayedWorkspace.split(/[\\/]/).filter(Boolean).at(-1) || "本地工作区"}</span>
+            {view === "chat" && <button className={`preview-toggle ${workspacePreviewOpen ? "active" : ""}`} onClick={toggleWorkspacePreview} disabled={navigationBusy} aria-label={workspacePreviewOpen ? t("关闭文件预览") : t("打开工作区文件预览")} title={navigationBusy ? t("正在切换工作区") : t("预览当前工作区文件")}><Icon name="folder" size={15} /><span>{t("文件")}</span></button>}
+            <span className="workspace-indicator" title={displayedWorkspace}><Icon name="folder" size={14} />{displayedWorkspace === defaultWorkspace ? t("默认工作区") : displayedWorkspace.split(/[\\/]/).filter(Boolean).at(-1) || t("本地工作区")}</span>
           </div>
         </header>
 
         {error && (
           <div className="banner error">
-            <span>{error}</span>
+            <span>{t(error)}</span>
             <button className="ghost" onClick={() => useStore.setState({ error: null })}>
               ✕
             </button>
@@ -70,30 +75,30 @@ export function App() {
 
         {notice && (
           <div className="banner notice">
-            <span>{notice}</span>
+            <span>{t(notice)}</span>
             <button className="ghost" onClick={clearNotice}>
               ✕
             </button>
           </div>
         )}
 
-        {view === "dashboard" ? <DashboardPanel /> : view !== "chat" ? <SettingsLayout /> : (
+        {view === "dashboard" ? <DashboardPanel /> : view === "library" ? <LibraryPanel /> : view === "skills" ? <SkillSettings /> : view !== "chat" ? <SettingsLayout /> : (
           <div className="chat-layout">
           <div className={`chat-workspace ${welcome ? "is-welcome" : ""}`}>
             {welcome ? (
               <div className="welcome-content">
                 <div className="welcome-heading">
                   <BrandMark large logoUrl={agentLogo} />
-                  <div className="eyebrow">A LITTLE HELP. A LOT MORE DONE.</div>
-                  <h1>今天，想一起完成什么？</h1>
-                  <p>从整理文件到实现想法，让 {agentName} 帮你往前一步。</p>
+                  <div className="eyebrow">{t("少点琐事，多点成果", "A LITTLE HELP. A LOT MORE DONE.")}</div>
+                  <h1>{t("今天，想一起完成什么？")}</h1>
+                  <p>{t("从整理文件到实现想法，让智能体帮你往前一步。", `From organizing files to bringing ideas to life, ${agentName} can help.`)}</p>
                 </div>
-                {!hasCredential && <button className="connect-notice" onClick={() => setView("models")}><Icon name="models" size={17} /><span>连接一个模型，开启你的个人工作台</span><Icon name="chevron" size={15} /></button>}
+                {!hasCredential && <button className="connect-notice" onClick={() => setView("models")}><Icon name="models" size={17} /><span>{t("连接一个模型，开始你的工作")}</span><Icon name="chevron" size={15} /></button>}
                 <Composer disabled={!hasCredential} />
                 <StarterCards disabled={!hasCredential} />
               </div>
             ) : <><Chat /><ApprovalBar /><Composer disabled={!hasCredential} /></>}
-            <div className="workspace-footer"><Icon name="shield" size={12} /> 文件操作由你掌控，重要步骤先确认</div>
+            <div className="workspace-footer"><Icon name="shield" size={12} /> {t("文件操作由你掌控，重要步骤先确认")}</div>
           </div>
           {workspacePreviewOpen && <>
             <WorkspacePreviewResizer width={workspacePreviewWidth} onChange={setWorkspacePreviewWidth} />
@@ -138,7 +143,7 @@ function WorkspacePreviewResizer({ width, onChange }: { width: number; onChange:
   return <div
     className={`workspace-preview-resizer ${active ? "is-dragging" : ""}`}
     role="separator"
-    aria-label="调整文件预览面板宽度"
+    aria-label={t("调整文件预览面板宽度", "Resize file preview panel")}
     aria-orientation="vertical"
     aria-valuemin={280}
     aria-valuemax={620}
@@ -160,11 +165,11 @@ function WorkspacePreviewResizer({ width, onChange }: { width: number; onChange:
 
 function StarterCards({ disabled }: { disabled: boolean }) {
   const setText = useStore((s) => s.setComposerText);
-  const starters: { icon: IconName; title: string; caption: string; prompt: string }[] = [
-    { icon: "folder", title: "整理我的项目", caption: "理清文件，找到下一步", prompt: "帮我看看当前工作区，整理项目结构，并给出下一步建议。" },
-    { icon: "code", title: "一起解决问题", caption: "读懂代码，把想法实现", prompt: "先了解当前项目的代码与运行方式，帮我找出值得改进的地方。" },
-    { icon: "file", title: "把想法写下来", caption: "梳理思路，形成清晰文稿", prompt: "我想写一份文档，请先帮我梳理目标、读者和大纲。" },
+  const starters: { icon: IconName; title: string; caption: string; prompt: string; enTitle: string; enCaption: string; enPrompt: string }[] = [
+    { icon: "folder", title: "整理我的项目", caption: "理清文件，找到下一步", prompt: "帮我看看当前工作区，整理项目结构，并给出下一步建议。", enTitle: "Organize my project", enCaption: "Sort files and find a next step", enPrompt: "Review my current workspace, organize the project structure, and suggest next steps." },
+    { icon: "code", title: "一起解决问题", caption: "读懂代码，把想法实现", prompt: "先了解当前项目的代码与运行方式，帮我找出值得改进的地方。", enTitle: "Solve a problem", enCaption: "Understand the code and build an idea", enPrompt: "First understand this project's code and how it runs, then suggest improvements." },
+    { icon: "file", title: "把想法写下来", caption: "梳理思路，形成清晰文稿", prompt: "我想写一份文档，请先帮我梳理目标、读者和大纲。", enTitle: "Write an idea down", enCaption: "Shape your thoughts into a clear draft", enPrompt: "I want to write a document. Help me clarify its goal, audience, and outline first." },
   ];
-  return <div className="starter-section"><div className="starter-label">从这里开始 <span>也可以直接描述你的任务</span></div><div className="starter-grid">{starters.map((item) => <button key={item.title} disabled={disabled} className="starter-card" onClick={() => { setText(item.prompt); document.querySelector<HTMLTextAreaElement>(".composer-shell textarea")?.focus(); }}><span className="starter-icon"><Icon name={item.icon} size={20} /></span><strong>{item.title}</strong><span>{item.caption}</span><Icon name="chevron" size={14} className="starter-arrow" /></button>)}</div></div>;
+  return <div className="starter-section"><div className="starter-label">{t("从这里开始")} <span>{t("也可以直接描述你的任务")}</span></div><div className="starter-grid">{starters.map((item) => <button key={item.title} disabled={disabled} className="starter-card" onClick={() => { setText(t(item.prompt, item.enPrompt)); document.querySelector<HTMLTextAreaElement>(".composer-shell textarea")?.focus(); }}><span className="starter-icon"><Icon name={item.icon} size={20} /></span><strong>{t(item.title, item.enTitle)}</strong><span>{t(item.caption, item.enCaption)}</span><Icon name="chevron" size={14} className="starter-arrow" /></button>)}</div></div>;
 }
 

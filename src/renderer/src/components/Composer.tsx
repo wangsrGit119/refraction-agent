@@ -2,9 +2,13 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { ThinkingLevel } from "@shared/ipc";
 import { useStore } from "../store";
 import { Icon } from "./Icon";
+import { t } from "../i18n";
 
 const THINKING_LABELS: Record<ThinkingLevel, string> = {
   off: "快速", low: "轻量", medium: "均衡", high: "深度",
+};
+const THINKING_LABELS_EN: Record<ThinkingLevel, string> = {
+  off: "Fast", low: "Light", medium: "Balanced", high: "Deep",
 };
 
 export function Composer({ disabled }: { disabled: boolean }) {
@@ -66,33 +70,33 @@ export function Composer({ disabled }: { disabled: boolean }) {
 
   return <div className="composer-shell">
     <div className="composer-box">
-      {attachments.length > 0 && <div className="composer-attachments">{attachments.map((item, index) => <span className="composer-attachment" key={`${item.path}-${index}`} title={item.path}><Icon name={item.image ? "file" : "code"} size={13} />{item.name}<button onClick={() => removeAttachment(index)} aria-label={`移除 ${item.name}`}>×</button></span>)}</div>}
-      {selectedSkill && <div className="composer-skill-pill"><Icon name="spark" size={13} />技能：{selectedSkill}<button onClick={() => setSelectedSkill(null)} aria-label="移除当前技能">×</button></div>}
-      <textarea ref={input} value={text} rows={1} placeholder={disabled ? "先连接一个模型，开始你的工作" : `给${agentName}一个任务，或者问任何问题…`} disabled={disabled} onChange={(event) => { setText(event.target.value); event.currentTarget.style.height = "auto"; event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 180)}px`; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
+      {attachments.length > 0 && <div className="composer-attachments">{attachments.map((item, index) => <span className="composer-attachment" key={`${item.path}-${index}`} title={item.path}><Icon name={item.image ? "file" : "code"} size={13} />{item.name}<button onClick={() => removeAttachment(index)} aria-label={t(`移除 ${item.name}`, `Remove ${item.name}`)}>×</button></span>)}</div>}
+      {selectedSkill && <div className="composer-skill-pill"><Icon name="spark" size={13} />{t("技能", "Skill")}：{selectedSkill}<button onClick={() => setSelectedSkill(null)} aria-label={t("移除当前技能")}>×</button></div>}
+      <textarea ref={input} value={text} rows={1} placeholder={disabled ? t("连接一个模型，开始你的工作") : t(`给${agentName}一个任务，或者问任何问题…`, `Give ${agentName} a task or ask anything…`)} disabled={disabled} onChange={(event) => { setText(event.target.value); event.currentTarget.style.height = "auto"; event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 180)}px`; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
       <div className="composer-tools">
         <div className="composer-add-wrap">
-          <button className={`composer-add ${menuOpen ? "active" : ""}`} disabled={disabled || navigationBusy} onClick={() => { setMenuOpen((open) => !open); setSkillMenuOpen(false); }} title="添加文件或技能" aria-label="添加文件或技能">+</button>
+          <button className={`composer-add ${menuOpen ? "active" : ""}`} disabled={disabled || navigationBusy} onClick={() => { setMenuOpen((open) => !open); setSkillMenuOpen(false); }} title={t("添加文件或技能")} aria-label={t("添加文件或技能")}>+</button>
           {menuOpen && <div className="composer-add-menu" role="menu">
-            <button role="menuitem" onClick={() => { setMenuOpen(false); void pickAttachments(); }}><Icon name="file" size={15} /><span>添加文件</span><small>›</small></button>
-            <button role="menuitem" onClick={() => setSkillMenuOpen((open) => !open)}><Icon name="spark" size={15} /><span>选择技能</span><small>›</small></button>
-            {skillMenuOpen && <div className="composer-skill-menu">{skills.length ? skills.map((skill) => <button key={skill.name} title={skill.description} onClick={() => { setSelectedSkill(skill.name); setMenuOpen(false); setSkillMenuOpen(false); }}>{skill.name}</button>) : <span>暂无可用技能</span>}</div>}
+            <button role="menuitem" onClick={() => { setMenuOpen(false); void pickAttachments(); }}><Icon name="file" size={15} /><span>{t("添加文件")}</span><small>›</small></button>
+            <button role="menuitem" onClick={() => setSkillMenuOpen((open) => !open)}><Icon name="skills" size={15} /><span>{t("选择技能")}</span><small>›</small></button>
+            {skillMenuOpen && <div className="composer-skill-menu">{skills.length ? skills.map((skill) => <button key={skill.name} title={skill.description} onClick={() => { setSelectedSkill(skill.name); setMenuOpen(false); setSkillMenuOpen(false); }}>{skill.name}</button>) : <span>{t("暂无可用技能")}</span>}</div>}
           </div>}
         </div>
-        <select className="composer-chip workspace-chip" value={workspace} disabled={navigationBusy} title={workspace} aria-label="切换工作区" onChange={(event) => { if (event.target.value === "__add_workspace__") void pickWorkspace(); else void switchWorkspace(event.target.value); }}>
-          {workspaces.map((item) => <option key={item.path} value={item.path}>{item.isDefault ? "默认工作区" : item.name}</option>)}
+        <select className="composer-chip workspace-chip" value={workspace} disabled={navigationBusy} title={workspace} aria-label={t("切换工作区")} onChange={(event) => { if (event.target.value === "__add_workspace__") void pickWorkspace(); else void switchWorkspace(event.target.value); }}>
+          {workspaces.map((item) => <option key={item.path} value={item.path}>{item.isDefault ? t("默认工作区") : item.name}</option>)}
           {!workspaces.length && <option value={workspace}>{shortPath(workspace)}</option>}
-          <option value="__add_workspace__">＋ 添加工作区…</option>
+          <option value="__add_workspace__">＋ {t("添加工作区")}…</option>
         </select>
         <ContextMeter key={`${sessionId}/${currentKey}`} used={usage?.contextTokens ?? null} percent={usage?.contextPercent ?? null} limit={usage?.contextWindow || contextWindow} />
-        <select className="composer-chip model-chip" value={currentKey} disabled={!availableModels.length} onChange={(event) => { const [provider, ...rest] = event.target.value.split("/"); void setModel(provider, rest.join("/")); }} title="选择模型">{!currentKey && <option value="">选择模型</option>}{availableModels.map((model) => <option key={`${model.provider}/${model.id}`} value={`${model.provider}/${model.id}`}>{model.name}</option>)}</select>
-        <select className="composer-chip thinking-chip" value={thinking} disabled={navigationBusy || !canChangeThinking} onChange={(event) => void setThinking(event.target.value as ThinkingLevel)} title={canChangeThinking ? "思考强度" : "当前模型未启用可调思考能力，可在设置中编辑模型"} aria-label="思考强度">{(thinkingLevels?.length ? thinkingLevels : [thinking]).map((level) => <option key={level} value={level}>{THINKING_LABELS[level]}</option>)}</select>
-        <select className="composer-chip permission-chip" value={permissionMode} onChange={(event) => void setPermissionMode(event.target.value as "default" | "full")} title={permissionMode === "full" ? "完全授权：自动允许所有工具操作" : "默认授权：按风险确认工具操作"} aria-label="工具授权模式"><option value="default">默认授权</option><option value="full">完全授权</option></select>
+        <select className="composer-chip model-chip" value={currentKey} disabled={!availableModels.length} onChange={(event) => { const [provider, ...rest] = event.target.value.split("/"); void setModel(provider, rest.join("/")); }} title={t("选择模型")}>{!currentKey && <option value="">{t("选择模型")}</option>}{availableModels.map((model) => <option key={`${model.provider}/${model.id}`} value={`${model.provider}/${model.id}`}>{model.name}</option>)}</select>
+        <select className="composer-chip thinking-chip" value={thinking} disabled={navigationBusy || !canChangeThinking} onChange={(event) => void setThinking(event.target.value as ThinkingLevel)} title={canChangeThinking ? t("思考强度", "Reasoning effort") : t("当前模型未启用可调思考能力，可在设置中编辑模型")} aria-label={t("思考强度", "Reasoning effort")}>{(thinkingLevels?.length ? thinkingLevels : [thinking]).map((level) => <option key={level} value={level}>{t(THINKING_LABELS[level], THINKING_LABELS_EN[level])}</option>)}</select>
+        <select className="composer-chip permission-chip" value={permissionMode} onChange={(event) => void setPermissionMode(event.target.value as "default" | "full")} title={permissionMode === "full" ? t("完全授权：自动允许所有工具操作") : t("默认授权：按风险确认工具操作")} aria-label={t("工具授权模式")}><option value="default">{t("默认授权")}</option><option value="full">{t("完全授权")}</option></select>
         <span className="composer-spacer" />
-        {isStreaming && <button className="stop-button" onClick={() => void abort()} title="停止生成"><Icon name="stop" size={16} /></button>}
-        <button className="send-button" disabled={!text.trim() || disabled || navigationBusy} onClick={() => void submit()} title={isStreaming ? "发送并排队" : "发送消息"}><Icon name="arrow" size={18} /></button>
+        {isStreaming && <button className="stop-button" onClick={() => void abort()} title={t("停止生成")}><Icon name="stop" size={16} /></button>}
+        <button className="send-button" disabled={!text.trim() || disabled || navigationBusy} onClick={() => void submit()} title={isStreaming ? t("发送并排队") : t("发送消息")}><Icon name="arrow" size={18} /></button>
       </div>
     </div>
-    <div className="composer-caption"><span><Icon name="shield" size={12} />{permissionMode === "full" ? "完全授权：工具操作会自动执行" : "有风险的操作会请求确认"}</span><span>Enter 发送 · Shift + Enter 换行</span></div>
+    <div className="composer-caption"><span><Icon name="shield" size={12} />{permissionMode === "full" ? t("完全授权：工具操作会自动执行") : t("有风险的操作会请求确认")}</span><span>{t("Enter 发送 · Shift + Enter 换行", "Enter to send · Shift + Enter for a new line")}</span></div>
   </div>;
 }
 
@@ -115,14 +119,14 @@ function ContextMeter({ used, percent, limit }: { used: number | null; percent: 
     };
   }, [open]);
   return <div className="context-meter-wrap" ref={wrap}>
-    <button className={`context-meter ${open ? "active" : ""}`} style={{ "--context-progress": `${safePercent}%` } as CSSProperties} onClick={() => setOpen((value) => !value)} aria-label={`上下文已使用 ${hasEstimate ? formatPercent(safePercent) : "未知"}`} aria-expanded={open} title="查看本轮上下文用量">
+    <button className={`context-meter ${open ? "active" : ""}`} style={{ "--context-progress": `${safePercent}%` } as CSSProperties} onClick={() => setOpen((value) => !value)} aria-label={t(`上下文已使用 ${hasEstimate ? formatPercent(safePercent) : "未知"}`, `Context used ${hasEstimate ? formatPercent(safePercent) : "unknown"}`)} aria-expanded={open} title={t("查看本轮上下文用量")}>
       <span>{hasEstimate ? formatPercent(safePercent) : "—"}</span>
     </button>
     {open && <div className="context-meter-popover">
-      <div className="context-meter-heading"><strong>本轮上下文</strong><button className="ghost" onClick={() => setOpen(false)} aria-label="关闭上下文详情">×</button></div>
-      <div className="context-meter-value"><b>{hasEstimate ? formatPercent(safePercent) : "—"}</b><span>{used === null ? "等待模型更新上下文用量" : `${formatTokens(used)} / ${limit > 0 ? formatTokens(limit) : "?"} tokens`}</span></div>
+      <div className="context-meter-heading"><strong>{t("本轮上下文")}</strong><button className="ghost" onClick={() => setOpen(false)} aria-label={t("关闭上下文详情")}>×</button></div>
+      <div className="context-meter-value"><b>{hasEstimate ? formatPercent(safePercent) : "—"}</b><span>{used === null ? t("等待模型更新上下文用量") : `${formatTokens(used)} / ${limit > 0 ? formatTokens(limit) : "?"} tokens`}</span></div>
       <div className="context-meter-track"><i style={{ width: `${safePercent}%` }} /></div>
-      <small>{!hasEstimate ? "上下文估算暂不可用" : limit > 0 ? `剩余约 ${formatTokens(Math.max(0, limit - used!))} tokens` : "当前模型未提供上下文上限"}</small>
+      <small>{!hasEstimate ? t("上下文估算暂不可用") : limit > 0 ? t(`剩余约 ${formatTokens(Math.max(0, limit - used!))} tokens`, `About ${formatTokens(Math.max(0, limit - used!))} tokens remaining`) : t("当前模型未提供上下文上限")}</small>
     </div>}
   </div>;
 }
@@ -130,4 +134,4 @@ function ContextMeter({ used, percent, limit }: { used: number | null; percent: 
 function formatTokens(value: number): string { return value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)}M` : value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(Math.max(0, Math.round(value))); }
 function formatPercent(value: number): string { return value === 0 ? "0%" : value < 1 ? "<1%" : `${Math.round(value)}%`; }
 
-function shortPath(value: string): string { const parts = value.split(/[\\/]/).filter(Boolean); return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : value || "选择工作区"; }
+function shortPath(value: string): string { const parts = value.split(/[\\/]/).filter(Boolean); return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : value || t("选择工作区", "Choose workspace"); }

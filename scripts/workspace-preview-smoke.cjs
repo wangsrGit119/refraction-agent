@@ -22,9 +22,11 @@ async function run() {
   await fs.mkdir(path.join(downloads, "子目录"), { recursive: true });
   await fs.mkdir(other);
   await fs.writeFile(path.join(downloads, "下载说明.md"), "本地预览测试");
-  await fs.writeFile(path.join(downloads, "自适应页面.html"), `<!doctype html><html><head><style>html,body{width:1600px;height:1500px}.fixed-content{width:1400px;height:1200px}</style></head><body><main class="fixed-content">宽高自适应测试</main><button id="interactive">运行脚本</button><script>
-    parent.postMessage({type:'preview-ready',origin:location.origin,innerHeight,bodyHeight:document.body.getBoundingClientRect().height},'*');
+  await fs.writeFile(path.join(downloads, "自适应页面.html"), `<!doctype html><html><head><style>html,body{width:1600px;height:1500px}.fixed-content{width:1400px;height:1200px}</style></head><body><main class="fixed-content">宽高自适应测试</main><button id="interactive">运行脚本</button><form id="offline-form"><button type="submit">提交本地表单</button></form><script>
+    window.addEventListener('load',()=>requestAnimationFrame(()=>parent.postMessage({type:'preview-ready',origin:location.origin,innerHeight,bodyHeight:document.body.getBoundingClientRect().height},'*')));
     document.querySelector('#interactive').addEventListener('click',()=>parent.postMessage({type:'preview-clicked'},'*'));
+    document.querySelector('#offline-form').addEventListener('submit',event=>parent.postMessage({type:'form-submit',defaultPrevented:event.defaultPrevented},'*'));
+    document.querySelector('#offline-form').requestSubmit();
     setTimeout(()=>document.querySelector('#interactive').click(),50);
   </script></body></html>`);
   await fs.writeFile(path.join(downloads, "子目录", "子目录文件.txt"), "nested");
@@ -32,6 +34,10 @@ async function run() {
   const sourceRoot = path.resolve(__dirname, "..");
   const ipcBundle = path.join(root, "ipc.cjs");
   await build({ entryPoints: [path.join(sourceRoot, "src/main/ipc.ts")], outfile: ipcBundle,
+    bundle: true, platform: "node", format: "cjs", external: ["electron"],
+    alias: { "@shared": path.join(sourceRoot, "src/shared") }, logLevel: "silent" });
+  const storeBundle = path.join(root, "store.cjs");
+  await build({ entryPoints: [path.join(sourceRoot, "src/main/store.ts")], outfile: storeBundle,
     bundle: true, platform: "node", format: "cjs", external: ["electron"],
     alias: { "@shared": path.join(sourceRoot, "src/shared") }, logLevel: "silent" });
   const preload = path.join(root, "preload.cjs");
@@ -44,6 +50,9 @@ contextBridge.exposeInMainWorld('refractionAgent', {
 contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for (const listener of eventListeners) listener(null,envelope); } });`);
 
   await app.whenReady();
+  const { Store } = require(storeBundle);
+  let preferences = new Store();
+  await preferences.load();
   win = new BrowserWindow({ width: 1280, height: 840, show: false,
     webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   const failures = [];
@@ -54,6 +63,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   const table = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |\n| ${columns.map(() => "测试内容").join(" | ")} |`;
   const messages = [{ role: "assistant", timestamp: 1, content: [{ type: "text", text: `${table}\n\n[下载说明](下载说明.md)\n\n\`\`\`text\n${"long-code-".repeat(200)}\n\`\`\`` }] }];
   let seq = 0;
+  const deletedSessions = [];
   let slowLists = false;
   const requests = [];
   const snapshot = (dir, history = true) => ({ workspace: dir, sessionId: dir, sessionPath: `${dir}/session.jsonl`,
@@ -61,13 +71,16 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
     thinkingLevel: "off", availableThinkingLevels: ["off"], isStreaming: false, usage });
   const store = { workspace: downloads, defaultWorkspace: downloads, workspacePaths: [downloads, other],
     agentName: "预览回归测试", agentLogoDataUrl: null,
+    get language() { return preferences.language; },
+    setLanguage: (language) => preferences.setLanguage(language),
     getCredentials: () => ({}), rememberWorkspaces: () => {},
     setWorkspace: (dir) => { store.workspace = dir; } };
   const supervisor = { setWorkspace: () => {}, request: async (command) => {
     if (command.type === "session.create") return { ...snapshot(command.workspace, false), sessionId: "dashboard-generation", sessionPath: path.join(command.workspace, "dashboard-generation.jsonl") };
-    if (command.type === "bootstrap") return { workspace: downloads, state: snapshot(downloads, false), sessions: [], models: [], providers: [], credentials: [], permissionMode: "default" };
+    if (command.type === "bootstrap") return { workspace: downloads, state: snapshot(downloads, false), sessions: [], models: [{ provider: "mock", id: "mock-1", name: "Mock", contextWindow: 300000, reasoning: false, available: true }], providers: [], credentials: ["mock"], permissionMode: "default" };
     if (command.type === "session.list") return [];
     if (command.type === "skill.available") return [];
+    if (command.type === "skill.list") return { skills: [], diagnostics: [] };
     if (command.type === "workspace.switch") {
       const state = snapshot(command.path);
       // The real worker flushes session_state before its command reply. Make that
@@ -84,6 +97,10 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   const handle = ipcMain._invokeHandlers.get("refraction-agent:cmd");
   ipcMain.removeHandler("refraction-agent:cmd");
   ipcMain.handle("refraction-agent:cmd", async (event, command) => {
+    if (command.type === "session.delete") {
+      deletedSessions.push(command.path);
+      return { deleted: true, active: false, state: snapshot(downloads, false) };
+    }
     if (command.type === "workspace.files.list") {
       requests.push({ workspace: store.workspace, path: command.path });
       if (slowLists) { slowLists = false; await sleep(300); return { entries: [{ name: "过期目录结果.txt", path: "stale.txt", kind: "file", size: 1 }] }; }
@@ -119,7 +136,37 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   await waitFor(() => document.querySelector(".dashboard-generation-guide") !== null);
   assert.equal(await evaluate(() => document.querySelector(".primary-nav button.active")?.textContent), "工作台", "App must open on the dashboard");
   assert.equal(await evaluate(() => document.querySelector(".workspace-card") === null), true, "Sidebar must not duplicate the workspace indicator");
-  await evaluate(() => Array.from(document.querySelectorAll(".primary-nav button")).find((button) => button.textContent === "对话")?.click());
+  assert.equal(await evaluate(() => Array.from(document.querySelectorAll(".primary-nav button")).some((button) => button.textContent === "对话")), false, "Conversation history already lives under each workspace");
+  await evaluate(() => document.querySelector(".sidebar-profile").click());
+  await evaluate(() => Array.from(document.querySelectorAll(".settings-popover button")).find((button) => button.textContent.includes("显示与字体")).click());
+  await waitFor(() => document.querySelector(".appearance-language-card select") !== null);
+  await evaluate(() => { const select = document.querySelector(".appearance-language-card select"); select.value = "en"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  await waitFor(() => document.querySelector(".appearance-language-card strong")?.textContent === "Interface language");
+  assert.equal(await evaluate(() => document.documentElement.lang), "en");
+  assert.equal(await evaluate(() => document.querySelector(".new-session")?.textContent), "New chat", "Language changes must update existing navigation immediately");
+  preferences = new Store();
+  await preferences.load();
+  assert.equal(preferences.language, "en", "Language preference must survive a fresh Store instance");
+  await win.loadFile(path.join(sourceRoot, "out/renderer/index.html"));
+  await waitFor(() => document.querySelector(".primary-nav button.active")?.textContent === "Dashboard");
+  await evaluate(() => Array.from(document.querySelectorAll(".primary-nav button")).find((button) => button.textContent === "Skills").click());
+  await waitFor(() => document.querySelector(".skill-empty strong")?.textContent === "No Skills imported yet");
+  await evaluate(() => document.querySelector(".new-session").click());
+  await waitFor(() => document.querySelector(".composer-shell textarea")?.placeholder.startsWith("Give "));
+  assert.equal(await evaluate(() => document.querySelector(".thinking-chip option:checked")?.textContent), "Fast", "Reasoning labels must follow the selected language");
+  assert.equal(await evaluate(() => document.querySelector(".permission-chip option:checked")?.textContent), "Default access");
+  await evaluate(() => document.querySelector(".sidebar-profile").click());
+  await evaluate(() => Array.from(document.querySelectorAll(".settings-popover button")).find((button) => button.textContent.includes("Display & Font")).click());
+  await waitFor(() => document.querySelector(".appearance-language-card select")?.value === "en");
+  await evaluate(() => { const select = document.querySelector(".appearance-language-card select"); select.value = "zh-CN"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  await waitFor(() => document.querySelector(".new-session")?.textContent === "新建对话");
+  await evaluate(() => Array.from(document.querySelectorAll(".primary-nav button")).find((button) => button.textContent === "工作台").click());
+  await evaluate(() => Array.from(document.querySelectorAll(".primary-nav button")).find((button) => button.textContent === "Skills")?.click());
+  await waitFor(() => document.querySelector(".skill-settings-page") !== null);
+  assert.equal(await evaluate(() => document.querySelector(".settings-directory") === null), true, "Skills management must open outside the settings directory");
+  await evaluate(() => Array.from(document.querySelectorAll(".primary-nav button")).find((button) => button.textContent === "工作台")?.click());
+  await waitFor(() => document.querySelector(".dashboard-generation-guide") !== null);
+  await evaluate(() => document.querySelector(".new-session")?.click());
   await waitFor(() => document.querySelector(".preview-toggle") !== null);
   assert.equal(await evaluate(() => document.querySelector(".workspace-preview") === null), true, "Workspace preview must start closed");
   const meterPlacement = await evaluate(() => {
@@ -138,7 +185,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   await waitFor(() => document.querySelector(".context-meter-popover") === null);
   await evaluate(() => document.querySelector(".preview-toggle")?.click());
   await waitFor(panelHas, "下载说明.md");
-  const emitAgent = async (seq, payload) => evaluate((seq, payload, sessionId) => window.refractionAgentTest.emit({ seq, sessionId, ts: Date.now(), event: { kind: "agent", payload } }), seq, payload, downloads);
+  const emitAgent = async (seq, payload) => evaluate((seq, payload, sessionId) => window.refractionAgentTest.emit({ seq, sessionId, ts: Date.now(), event: { kind: "agent", payload } }), seq, payload, "dashboard-generation");
   await emitAgent(1, { type: "agent_start" });
   const assistantTimestamp = Date.now();
   await emitAgent(2, { type: "message_end", message: { id: "streamed-user", role: "user", timestamp: assistantTimestamp - 1, content: [{ type: "text", text: "请生成一个贪吃蛇游戏。" }] } });
@@ -201,22 +248,28 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   await evaluate(clickEntry, "自适应页面.html");
   await waitFor(() => !!document.querySelector("#workspace-html-preview"));
   await waitFor(() => window.__htmlPreviewMessages?.some((message) => message.data?.type === "preview-clicked"));
+  await waitFor(() => window.__htmlPreviewMessages?.some((message) => message.data?.type === "preview-ready"));
+  await waitFor(() => window.__htmlPreviewMessages?.some((message) => message.data?.type === "form-submit"));
   const htmlBounds = await evaluate(() => {
     const iframe = document.querySelector("#workspace-html-preview");
     const content = document.querySelector(".workspace-preview-content");
     const ready = window.__htmlPreviewMessages.find((message) => message.data?.type === "preview-ready");
     const clicked = window.__htmlPreviewMessages.find((message) => message.data?.type === "preview-clicked");
+    const formSubmit = window.__htmlPreviewMessages.find((message) => message.data?.type === "form-submit");
     return { iframeWidth: iframe.clientWidth, iframeHeight: iframe.clientHeight,
       contentHeight: content.clientHeight, sandbox: iframe.getAttribute("sandbox"),
       readyOrigin: ready?.origin, documentOrigin: ready?.data.origin,
       documentHeight: ready?.data.bodyHeight, documentViewport: ready?.data.innerHeight,
       clickedOrigin: clicked?.origin,
+      formDefaultPrevented: formSubmit?.data.defaultPrevented,
       csp: iframe.srcdoc.match(/default-src 'none'[^\"]+/)?.[0] };
   });
   assert.ok(htmlBounds.documentOrigin === "null", `Sandboxed HTML must have an opaque origin: ${JSON.stringify(htmlBounds)}`);
-  assert.ok(htmlBounds.sandbox.includes("allow-scripts") && !htmlBounds.sandbox.includes("allow-same-origin"), `HTML sandbox must allow scripts without same-origin access: ${JSON.stringify(htmlBounds)}`);
+  assert.ok(htmlBounds.sandbox.includes("allow-scripts") && htmlBounds.sandbox.includes("allow-forms") && !htmlBounds.sandbox.includes("allow-same-origin"), `HTML sandbox must allow local script/form handlers without same-origin access: ${JSON.stringify(htmlBounds)}`);
   assert.ok(htmlBounds.csp?.includes("connect-src 'none'"), `Offline HTML must not connect to network resources: ${JSON.stringify(htmlBounds)}`);
+  assert.ok(htmlBounds.csp?.includes("form-action 'none'"), `Native form submission must stay disabled: ${JSON.stringify(htmlBounds)}`);
   assert.ok(htmlBounds.clickedOrigin === "null", `Interactive script should run inside the opaque sandbox: ${JSON.stringify(htmlBounds)}`);
+  assert.equal(htmlBounds.formDefaultPrevented, true, `Offline form handlers should run while their default navigation is blocked: ${JSON.stringify(htmlBounds)}`);
   assert.ok(htmlBounds.iframeHeight >= htmlBounds.contentHeight - 2, `HTML iframe must fill the preview container: ${JSON.stringify(htmlBounds)}`);
   assert.ok(htmlBounds.documentHeight >= htmlBounds.documentViewport - 2, `HTML document must fill the iframe viewport: ${JSON.stringify(htmlBounds)}`);
   await evaluate(() => document.querySelector('[aria-label="返回文件列表"]').click());
@@ -259,13 +312,40 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   await waitFor(() => document.querySelector(".composer-shell textarea")?.value.includes("personal-dashboard.html"));
   assert.equal(store.workspace, downloads, "Generation must start a conversation in the default workspace");
   assert.match(await evaluate(() => document.querySelector(".composer-shell textarea").value), /完全离线运行/);
-  await fs.writeFile(path.join(downloads, "personal-dashboard.html"), "<!doctype html><html><head><title>My dashboard</title></head><body>Personal dashboard fixture</body></html>");
+  await evaluate(() => {
+    window.__dashboardDataResults = [];
+    window.addEventListener("message", (event) => {
+      if (event.source === document.querySelector(".dashboard-fixed-preview iframe")?.contentWindow && event.data?.type === "dashboard-data-smoke") window.__dashboardDataResults.push(event.data);
+    });
+  });
+  const dashboardFixture = `<!doctype html><html><head><title>My dashboard</title></head><body>Personal dashboard fixture<form id="save-form"><input name="title" value="Persisted dashboard item"><button type="submit">保存</button></form><script>
+    document.querySelector('#save-form').addEventListener('submit',async(event)=>{try{let value=await dashboardData.get('smoke-task');if(!value){value={title:new FormData(event.target).get('title')};await dashboardData.set('smoke-task',value)};await dashboardData.set('smoke-temporary',{discard:true});await dashboardData.delete('smoke-temporary');const removed=await dashboardData.get('smoke-temporary');const keys=await dashboardData.keys();parent.postMessage({type:'dashboard-data-smoke',value,removed,keys,defaultPrevented:event.defaultPrevented},'*')}catch(error){parent.postMessage({type:'dashboard-data-smoke',error:error.message},'*')}});
+    document.querySelector('#save-form').requestSubmit();
+  </script></body></html>`;
+  await fs.writeFile(path.join(downloads, "personal-dashboard.html"), dashboardFixture);
   await evaluate(openDashboard);
   await waitFor(() => document.querySelector(".dashboard-fixed-preview iframe") !== null);
+  assert.ok(await evaluate(() => document.querySelector('[aria-label="在对话中调整工作台"]') !== null), "An existing dashboard should offer a quiet edit action");
+  await waitFor(() => window.__dashboardDataResults?.length === 1);
+  const firstDashboardData = await evaluate(() => window.__dashboardDataResults[0]);
+  assert.equal(firstDashboardData.error, undefined, `Dashboard data API should be available: ${JSON.stringify(firstDashboardData)}`);
+  assert.deepEqual(firstDashboardData.value, { title: "Persisted dashboard item" });
+  assert.equal(firstDashboardData.removed, null, "Dashboard data API should remove persisted values");
+  assert.equal(firstDashboardData.defaultPrevented, true, "Dashboard form submission should run its local save handler without navigating");
+  assert.ok(firstDashboardData.keys.includes("smoke-task"));
+  const storedDashboardData = JSON.parse(await fs.readFile(path.join(downloads, ".refraction-agent", "dashboard", "data.json"), "utf8"));
+  assert.deepEqual(storedDashboardData.values["smoke-task"], firstDashboardData.value, "Dashboard data must be written under the workspace's private app directory");
+  assert.equal(await evaluate(async (workspace) => {
+    try { await window.refractionAgent.invoke({ type: "dashboard.data.get", workspace, key: "smoke-task" }); return false; }
+    catch { return true; }
+  }, other), true, "Dashboard data IPC must reject requests bound to another workspace");
+  await evaluate(() => document.querySelector('[aria-label="重新载入工作台"]')?.click());
+  await waitFor(() => window.__dashboardDataResults?.length === 2);
+  assert.deepEqual(await evaluate(() => window.__dashboardDataResults[1].value), firstDashboardData.value, "Dashboard data must survive preview reloads");
   assert.equal(await evaluate(() => document.querySelector(".dashboard-generation-guide") === null), true);
   assert.match(await evaluate(() => document.querySelector(".dashboard-fixed-preview iframe").srcdoc), /Personal dashboard fixture/);
   await fs.writeFile(path.join(downloads, "personal-dashboard.html"), "<!doctype html><head></head><body>Updated personal dashboard</body>");
-  await evaluate(() => document.querySelector('[aria-label="刷新工作台"]')?.click());
+  await evaluate(() => document.querySelector('[aria-label="重新载入工作台"]')?.click());
   await waitFor(() => document.querySelector(".dashboard-fixed-preview iframe")?.srcdoc.includes("Updated personal dashboard"));
   const dashboardBounds = await evaluate(() => {
     const page = document.querySelector(".dashboard-page").getBoundingClientRect();
@@ -274,8 +354,30 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   });
   assert.ok(dashboardBounds.frameWidth >= dashboardBounds.pageWidth - 28, "Dashboard HTML should fill the available width");
   assert.ok(dashboardBounds.frameHeight >= dashboardBounds.pageHeight - 60, "Dashboard HTML should occupy the content area below the compact toolbar");
+  const deletableSession = { path: path.join(downloads, "deletable-session.jsonl"), cwd: downloads, title: "右键删除测试对话", updatedAt: Date.now(), messageCount: 2, isStreaming: false };
+  seq = Math.max(seq, 10);
+  await evaluate((sessions, seq) => window.refractionAgentTest.emit({ seq, ts: Date.now(), event: { kind: "sessions_changed", sessions } }), [deletableSession], seq + 1);
+  await waitFor(() => Array.from(document.querySelectorAll(".session-item .session-title")).some((item) => item.textContent.includes("右键删除测试对话")));
+  await evaluate(() => {
+    window.confirm = () => true;
+    const row = Array.from(document.querySelectorAll(".session-item")).find((item) => item.textContent.includes("右键删除测试对话"));
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 160, clientY: 410 }));
+  });
+  await waitFor(() => Array.from(document.querySelectorAll(".session-context-menu button")).some((button) => button.textContent.includes("删除对话")));
+  await evaluate(() => Array.from(document.querySelectorAll(".session-context-menu button")).find((button) => button.textContent.includes("删除对话")).click());
+  await waitFor(() => !Array.from(document.querySelectorAll(".session-item .session-title")).some((item) => item.textContent.includes("右键删除测试对话")));
+  assert.deepEqual(deletedSessions, [deletableSession.path], "Conversation context menu should delete only the selected session");
+  await evaluate(() => document.querySelector('[aria-label="在对话中调整工作台"]')?.click());
+  await waitFor(() => document.querySelector(".composer-shell textarea")?.value.includes("我的调整需求："));
+  assert.ok((await evaluate(() => document.querySelector(".composer-shell textarea").value)).includes(path.join(downloads, "personal-dashboard.html")), "The edit prompt must target the existing dashboard in the default workspace");
+  await fs.rm(path.join(downloads, "personal-dashboard.html"));
+  await evaluate((seq) => window.refractionAgentTest.emit({ seq, ts: Date.now(), event: { kind: "models", models: [] } }), seq + 2);
+  await evaluate(openDashboard);
+  await waitFor(() => document.querySelector(".dashboard-generation-guide .primary")?.textContent.includes("先连接模型"));
+  await evaluate(() => document.querySelector(".dashboard-generation-guide .primary").click());
+  await waitFor(() => document.querySelector(".settings-directory button.active")?.textContent === "模型与渠道");
   assert.deepEqual(failures, []);
-  console.log("PASS workspace preview and chat progress: nested-folder navigation, repeated workspace switches, file links, streamed write args/line counts, completed file-change summary, HTML sandbox/fit, and 1280/920px layout.");
+  console.log("PASS workspace preview and chat progress: language switching/persistence, nested-folder navigation, repeated workspace switches, file links, streamed write args/line counts, completed file-change summary, dashboard persistence, conversation context deletion, HTML sandbox/fit, and 1280/920px layout.");
 }
 
 run().then(() => app.exit(0)).catch((error) => { console.error(error); app.exit(1); }).finally(async () => {

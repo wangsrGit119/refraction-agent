@@ -18,7 +18,9 @@ import type {
   ThinkingLevel,
   WorkspaceInfo,
   WorkspaceResult,
+  UiLanguage,
 } from "@shared/ipc";
+import { setCurrentLanguage } from "./i18n";
 
 export interface ProviderDraft {
   id: string;
@@ -79,6 +81,7 @@ interface Store {
   workspace: string;
   defaultWorkspace: string;
   fontScale: number;
+  language: UiLanguage;
   workspaces: WorkspaceInfo[];
   navigationBusy: boolean;
   sessions: SessionSummary[];
@@ -96,7 +99,7 @@ interface Store {
   retryNotice: string | null;
   error: string | null;
   settingsOpen: boolean;
-  view: "dashboard" | "chat" | "models" | "logs" | "agent" | "skills" | "workspace-settings" | "appearance-settings";
+  view: "dashboard" | "chat" | "models" | "logs" | "agent" | "skills" | "library" | "workspace-settings" | "appearance-settings";
   globalSkills: SkillInfo[];
   skillDirectory: string;
   skillDiagnostics: string[];
@@ -129,6 +132,7 @@ interface Store {
   pickDefaultWorkspace: () => Promise<void>;
   resetDefaultWorkspace: () => Promise<void>;
   setFontScale: (value: number) => Promise<void>;
+  setLanguage: (language: UiLanguage) => Promise<void>;
   openWorkspaceFolder: (path: string) => Promise<void>;
   resolveApproval: (decision: "allow_once" | "allow_session" | "deny") => Promise<void>;
   setModel: (provider: string, id: string) => Promise<void>;
@@ -185,6 +189,7 @@ export const useStore = create<Store>((set, get) => ({
   workspace: "",
   defaultWorkspace: "",
   fontScale: 100,
+  language: "zh-CN",
   workspaces: [],
   navigationBusy: false,
   sessions: [],
@@ -300,6 +305,7 @@ export const useStore = create<Store>((set, get) => ({
       agentLogo: string | null;
       defaultWorkspace: string;
       fontScale?: number;
+      language?: UiLanguage;
       workspaces: WorkspaceInfo[];
       state: SessionSnapshot;
       sessions: SessionSummary[];
@@ -309,6 +315,7 @@ export const useStore = create<Store>((set, get) => ({
       requestDebug: RequestDebugState;
       permissionMode?: PermissionMode;
     };
+    setCurrentLanguage(data.language ?? "zh-CN");
     set({
       ready: true,
       workspace: data.workspace,
@@ -316,6 +323,7 @@ export const useStore = create<Store>((set, get) => ({
       agentLogo: data.agentLogo ?? null,
       defaultWorkspace: data.defaultWorkspace,
       fontScale: data.fontScale ?? 100,
+      language: data.language ?? "zh-CN",
       workspaces: data.workspaces ?? [],
       session: data.state,
       sessions: data.sessions,
@@ -455,6 +463,14 @@ export const useStore = create<Store>((set, get) => ({
   setFontScale: async (value) => {
     const result = await guarded(() => window.refractionAgent.invoke({ type: "ui.font-scale.set", value })) as { fontScale: number } | null;
     if (result) set({ fontScale: result.fontScale });
+  },
+
+  setLanguage: async (language) => {
+    const result = await guarded(() => window.refractionAgent.invoke({ type: "ui.language.set", language })) as { language: UiLanguage } | null;
+    if (result) {
+      setCurrentLanguage(result.language);
+      set({ language: result.language });
+    }
   },
 
   openWorkspaceFolder: async (path) => {

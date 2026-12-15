@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { useStore, type ProviderDraft } from "../store";
 import type { ProviderInfo, ProviderModelDraft } from "@shared/ipc";
+import { t } from "../i18n";
 
 /** pi 支持的 API 协议里，自建渠道常用的四种 */
 const API_OPTIONS = [
-  { value: "openai-completions", label: "OpenAI 兼容（/chat/completions）" },
-  { value: "openai-responses", label: "OpenAI Responses（/responses，Codex 兼容）" },
-  { value: "anthropic-messages", label: "Anthropic Messages" },
-  { value: "google-generative-ai", label: "Google Generative AI" },
+  { value: "openai-completions", label: "OpenAI 兼容（/chat/completions）", enLabel: "OpenAI compatible (/chat/completions)" },
+  { value: "openai-responses", label: "OpenAI Responses（/responses，Codex 兼容）", enLabel: "OpenAI Responses (/responses, Codex compatible)" },
+  { value: "anthropic-messages", label: "Anthropic Messages", enLabel: "Anthropic Messages" },
+  { value: "google-generative-ai", label: "Google Generative AI", enLabel: "Google Generative AI" },
 ];
 
 const DEFAULT_CONTEXT_K = 128;
@@ -202,46 +203,45 @@ export function SettingsDialog() {
   return (
     <section className="settings-page">
       <div className="settings-page-inner">
-        <header className="settings-page-head">
-          <div><div className="eyebrow">GLOBAL SETTINGS</div><h1>{draft ? (draft.editing ? "编辑渠道" : "添加自定义渠道") : "模型与渠道"}</h1><p>全局渠道配置，所有工作区共享；管理模型与服务商连接。</p></div>
-          {draft && <button className="soft-button" onClick={() => setDraft(null)} disabled={busy}>返回渠道列表</button>}
+      <header className="settings-page-head">
+          <div><div className="eyebrow">{t("全局设置", "GLOBAL SETTINGS")}</div><h1>{draft ? (draft.editing ? t("编辑渠道") : t("添加自定义渠道")) : t("模型与渠道")}</h1><p>{t("全局渠道配置，所有工作区共享；管理模型与服务商连接。")}</p></div>
+          {draft && <button className="soft-button" onClick={() => setDraft(null)} disabled={busy}>{t("返回渠道列表")}</button>}
         </header>
 
-        {error && <div className="banner error inline">{error}</div>}
+        {error && <div className="banner error inline">{t(error)}</div>}
 
         {!draft && (
           <>
             <section className="dialog-section">
               <div className="section-head">
-                <h3>渠道</h3>
+                <h3>{t("渠道", "Providers")}</h3>
                 <button className="primary sm" onClick={startNew}>
-                  ＋ 自定义渠道
+                  {t("＋ 自定义渠道", "+ Custom provider")}
                 </button>
               </div>
               <p className="muted">
-                内置渠道填 Key 即可；自定义渠道可以对接任意 OpenAI / Anthropic 兼容网关。
-                Key 用系统钥匙串加密，只存在本机。
+                {t("内置渠道填 Key 即可；自定义渠道可以对接任意 OpenAI / Anthropic 兼容网关。Key 用系统钥匙串加密，只存在本机。", "Add a key for a built-in provider, or connect a custom OpenAI / Anthropic-compatible endpoint. Keys are encrypted with the system keychain and stay on this device.")}
               </p>
 
               <div className="provider-list">
-                {providers.length === 0 && <p className="muted">还没有可用渠道。</p>}
+                {providers.length === 0 && <p className="muted">{t("还没有可用渠道。", "No providers available yet.")}</p>}
                 {providers.map((p) => (
                   <div key={p.id} className={`provider-row ${p.available ? "ok" : ""}`}>
                     <div className="provider-main">
                       <div className="provider-title">
                         <span className="provider-name">{p.name}</span>
                         <code className="provider-id">{p.id}</code>
-                        {p.custom && <span className="tag">自定义</span>}
+                        {p.custom && <span className="tag">{t("自定义", "Custom")}</span>}
                         {p.available ? (
-                          <span className="tag ok">可用</span>
+                          <span className="tag ok">{t("可用", "Available")}</span>
                         ) : p.hasKey ? (
-                          <span className="tag warn">Key 无效</span>
+                          <span className="tag warn">{t("Key 无效", "Invalid key")}</span>
                         ) : (
-                          <span className="tag">未配置</span>
+                          <span className="tag">{t("未配置", "Not configured")}</span>
                         )}
                       </div>
                       <div className="provider-meta">
-                        {p.modelCount} 个模型
+                        {t(`${p.modelCount} 个模型`, `${p.modelCount} models`)}
                         {p.baseUrl ? ` · ${p.baseUrl}` : ""}
                       </div>
                     </div>
@@ -254,19 +254,19 @@ export function SettingsDialog() {
                           setError(null);
                         }}
                       >
-                        {p.hasKey ? "换 Key" : "填 Key"}
+                        {p.hasKey ? t("换 Key", "Replace key") : t("填 Key", "Add key")}
                       </button>
                       {p.custom && (
                         <>
                           <button className="ghost sm" onClick={() => startEdit(p)}>
-                            编辑
+                            {t("编辑", "Edit")}
                           </button>
                           <button
                             className="ghost sm danger"
                             disabled={busy}
                             onClick={() => void remove(p)}
                           >
-                            删除
+                            {t("删除", "Delete")}
                           </button>
                         </>
                       )}
@@ -276,7 +276,7 @@ export function SettingsDialog() {
                       <div className="key-row">
                         <input
                           type="password"
-                          placeholder={`${p.name} 的 API Key`}
+                          placeholder={t(`${p.name} 的 API Key`, `API key for ${p.name}`)}
                           value={keyValue}
                           autoFocus
                           onChange={(e) => setKeyValue(e.target.value)}
@@ -289,7 +289,7 @@ export function SettingsDialog() {
                           disabled={!keyValue.trim() || busy}
                           onClick={() => void submitKey(p.id)}
                         >
-                          保存
+                          {t("保存", "Save")}
                         </button>
                       </div>
                     )}
@@ -299,7 +299,7 @@ export function SettingsDialog() {
             </section>
 
             <section className="dialog-section">
-              <h3>可用模型（{availableModels.length}）</h3>
+              <h3>{t("可用模型", "Available models")}（{availableModels.length}）</h3>
               <div className="model-list">
                 {availableModels.slice(0, 60).map((m) => {
                   const active = current?.provider === m.provider && current?.id === m.id;
@@ -317,7 +317,7 @@ export function SettingsDialog() {
                   );
                 })}
                 {availableModels.length === 0 && (
-                  <p className="muted">还没有可用模型，先给某个渠道填 Key 或添加自定义渠道。</p>
+                  <p className="muted">{t("还没有可用模型，先给某个渠道填 Key 或添加自定义渠道。", "No models available. Add a provider key or configure a custom provider first.")}</p>
                 )}
               </div>
             </section>
@@ -329,7 +329,7 @@ export function SettingsDialog() {
             <section className="dialog-section">
               <div className="form-grid">
                 <label>
-                  <span>渠道 ID</span>
+                  <span>{t("渠道 ID", "Provider ID")}</span>
                   <input
                     placeholder="my-gateway"
                     value={draft.id}
@@ -338,19 +338,19 @@ export function SettingsDialog() {
                   />
                 </label>
                 <label>
-                  <span>显示名称</span>
+                  <span>{t("显示名称", "Display name")}</span>
                   <input
-                    placeholder="我的网关"
+                    placeholder={t("我的网关", "My gateway")}
                     value={draft.name}
                     onChange={(e) => patch({ name: e.target.value })}
                   />
                 </label>
                 <label className="full">
-                  <span>API 协议</span>
+                  <span>{t("API 协议", "API protocol")}</span>
                   <select value={draft.api} onChange={(e) => patch({ api: e.target.value })}>
                     {API_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>
-                        {o.label}
+                        {t(o.label, o.enLabel)}
                       </option>
                     ))}
                   </select>
@@ -364,7 +364,7 @@ export function SettingsDialog() {
                   />
                 </label>
                 <label className="full">
-                  <span>API Key{draft.editing ? "（留空则不改）" : ""}</span>
+                  <span>API Key{draft.editing ? t("（留空则不改）", " (leave blank to keep current)") : ""}</span>
                   <input
                     type="password"
                     placeholder="sk-..."
@@ -373,7 +373,7 @@ export function SettingsDialog() {
                   />
                 </label>
                 <label>
-                  <span>上下文窗口（k）</span>
+                  <span>{t("上下文窗口（k）", "Context window (k)")}</span>
                   <input
                     type="number"
                     min={1}
@@ -393,20 +393,20 @@ export function SettingsDialog() {
 
             <section className="dialog-section">
               <div className="section-head">
-                <h3>模型（已选 {draft.models.length}）</h3>
+                <h3>{t(`模型（已选 ${draft.models.length}）`, `Models (${draft.models.length} selected)`)}</h3>
                 <button
                   className="ghost sm"
                   disabled={busy || !draft.baseUrl}
                   onClick={() => void runProbe()}
                 >
-                  {busy ? "探测中…" : "探测模型"}
+                  {busy ? t("探测中…", "Discovering…") : t("探测模型", "Discover models")}
                 </button>
               </div>
               <p className="muted">
-                先填 Base URL 再探测；探测不到就手动加。上下文窗口对所有模型生效。
+                {t("先填 Base URL 再探测；探测不到就手动加。上下文窗口对所有模型生效。", "Enter a Base URL to discover models, or add them manually. The context window applies to all models.")}
               </p>
 
-              {probeNote && <div className="banner notice inline">{probeNote}</div>}
+              {probeNote && <div className="banner notice inline">{t(probeNote)}</div>}
 
               {probed && (
                 <div className="probe-list">
@@ -438,23 +438,23 @@ export function SettingsDialog() {
                     {m.name ?? m.id}
                     <label className="model-reasoning-toggle">
                       <input type="checkbox" checked={!!m.reasoning} onChange={(event) => patch({ models: draft.models.map((item) => item.id === m.id ? { ...item, reasoning: event.target.checked } : item) })} />
-                      支持思考
+                      {t("支持思考", "Reasoning supported")}
                     </label>
                     <button className="chip-x" onClick={() => toggleModel(m.id)}>
                       ✕
                     </button>
                   </span>
                 ))}
-                {draft.models.length === 0 && <span className="muted">还没有选模型</span>}
+                {draft.models.length === 0 && <span className="muted">{t("还没有选模型", "No models selected")}</span>}
               </div>
             </section>
 
             <div className="dialog-actions">
               <button className="ghost" onClick={() => setDraft(null)} disabled={busy}>
-                取消
+                {t("取消", "Cancel")}
               </button>
               <button className="primary" onClick={() => void submit()} disabled={busy}>
-                {busy ? "保存中…" : "保存渠道"}
+                {busy ? t("保存中…", "Saving…") : t("保存渠道", "Save provider")}
               </button>
             </div>
           </>
@@ -475,7 +475,7 @@ function ManualModel({
   return (
     <div className="row manual-model">
       <input
-        placeholder="手动输入模型 ID，回车添加"
+        placeholder={t("手动输入模型 ID，回车添加", "Enter a model ID and press Enter")}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {

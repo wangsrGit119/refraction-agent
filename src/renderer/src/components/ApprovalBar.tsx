@@ -1,4 +1,5 @@
 import { useStore } from "../store";
+import { t } from "../i18n";
 
 export function ApprovalBar() {
   const approval = useStore((s) => s.approval);
@@ -10,22 +11,22 @@ export function ApprovalBar() {
     <div className={`approval ${approval.risk}`}>
       <div className="approval-text">
         <div className="approval-title">
-          需要确认：<code>{approval.toolName}</code>
-          <span className={`risk ${approval.risk}`}>{approval.risk}</span>
+          {t("需要确认：", "Approval required: ")}<code>{approval.toolName}</code>
+          <span className={`risk ${approval.risk}`}>{approval.risk === "high" ? t("高风险", "High risk") : approval.risk === "medium" ? t("中风险", "Medium risk") : t("低风险", "Low risk")}</span>
         </div>
         <div className="approval-summary">{approval.summary}</div>
       </div>
       <div className="approval-actions">
         <button className="primary" onClick={() => void resolve("allow_once")}>
-          允许一次
+          {t("允许一次", "Allow once")}
         </button>
         {approval.risk !== "high" && approval.toolName !== "bash" && approval.toolName !== "powershell" && (
           <button className="ghost" onClick={() => void resolve("allow_session")}>
-            本会话允许相同调用
+            {t("本会话允许相同调用", "Allow similar calls for this session")}
           </button>
         )}
         <button className="ghost danger" onClick={() => void resolve("deny")}>
-          拒绝
+          {t("拒绝", "Deny")}
         </button>
       </div>
     </div>

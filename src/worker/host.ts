@@ -48,6 +48,7 @@ export interface HostOptions {
   agentDir: string;
   workspace: string;
   apiKeys: Record<string, string>;
+  builtinSkillsDir?: string;
   version?: string;
   send: (msg: WorkerOutbound) => void;
 }
@@ -55,6 +56,8 @@ export interface HostOptions {
 const EMPTY_USAGE: UsageInfo = { input: 0, output: 0, total: 0, cost: 0, contextTokens: null, contextWindow: 0, contextPercent: null };
 const WORKSPACE_AGENT_DIR = ".refraction-agent";
 const SKILL_DIR_NAME = "skills";
+const SKILL_PREFERENCES_FILE = "skill-preferences.json";
+type LoadedSkills = ReturnType<typeof loadSkillsFromDir>;
 
 interface SuspendedSession {
   session: AgentSession;
@@ -212,7 +215,7 @@ export class AgentHost {
         noSkills: true,
         additionalSkillPaths: [path.join(workspace, WORKSPACE_AGENT_DIR, "skills")],
         skillsOverride: (result) => {
-          const global = loadSkillsFromDir({ dir: path.join(this.opts.agentDir, SKILL_DIR_NAME), source: "global" });
+          const global = this.loadGlobalSkillCatalog();
           const workspaceNames = new Set(result.skills.map((skill) => skill.name));
           return {
             skills: [...result.skills, ...global.skills.filter((skill) =>
@@ -738,31 +741,54 @@ export class AgentHost {
 
   private async readEnabledGlobalSkills(): Promise<Set<string> | null> {
     try {
-      const saved = JSON.parse(await fs.readFile(path.join(this.opts.agentDir, "skills-settings.json"), "utf8"));
-      return new Set(Array.isArray(saved?.enabled) ? saved.enabled.filter((name: unknown): name is string => typeof name === "string") : []);
+      const saved = JSON.parse(await fs.readFile(path.join(this.opts.agentDir, SKILL_PREFERENCES_FILE), "utf8"));
+      return new Set<string>(Array.isArray(saved?.enabled) ? saved.enabled.filter((name: unknown): name is string => typeof name === "string") : []);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
     }
   }
 
+  private loadBuiltinSkills(): LoadedSkills {
+    if (this.opts.builtinSkillsDir) return loadSkillsFromDir({ dir: this.opts.builtinSkillsDir, source: "global" });
+    return { skills: [], diagnostics: [] } as LoadedSkills;
+  }
+
+  private loadGlobalSkillCatalog() {
+    const builtins = this.loadBuiltinSkills();
+    const imported = loadSkillsFromDir({ dir: path.join(this.opts.agentDir, SKILL_DIR_NAME), source: "global" });
+    const importedNames = new Set(imported.skills.map((skill) => skill.name));
+    const availableBuiltins = builtins.skills.filter((skill) => !importedNames.has(skill.name));
+    const shadowed = builtins.skills.filter((skill) => importedNames.has(skill.name));
+    return {
+      skills: [...availableBuiltins, ...imported.skills],
+      builtinNames: new Set(availableBuiltins.map((skill) => skill.name)),
+      diagnostics: [
+        ...builtins.diagnostics,
+        ...imported.diagnostics,
+        ...shadowed.map((skill) => ({ type: "warning" as const, message: `已导入的 Skill“${skill.name}”与内置 Skill 同名，当前使用已导入版本。`, path: skill.filePath })),
+      ],
+    };
+  }
+
   private listGlobalSkills() {
     const root = path.join(this.opts.agentDir, SKILL_DIR_NAME);
-    const result = loadSkillsFromDir({ dir: root, source: "global" });
+    const result = this.loadGlobalSkillCatalog();
     return {
       skills: result.skills.map((skill) => ({
         name: skill.name,
         description: skill.description,
         path: skill.filePath,
         enabled: this.enabledGlobalSkills === null || this.enabledGlobalSkills.has(skill.name),
+        source: result.builtinNames.has(skill.name) ? "builtin" as const : "imported" as const,
       })),
-      diagnostics: result.diagnostics.map((diagnostic) => diagnostic.message),
+      diagnostics: result.diagnostics.map((diagnostic) => typeof diagnostic === "string" ? diagnostic : diagnostic.message),
       directory: root,
     };
   }
 
   private async saveEnabledGlobalSkills(): Promise<void> {
-    const file = path.join(this.opts.agentDir, "skills-settings.json");
+    const file = path.join(this.opts.agentDir, SKILL_PREFERENCES_FILE);
     const temporary = `${file}.tmp`;
     await fs.writeFile(temporary, `${JSON.stringify({ enabled: [...(this.enabledGlobalSkills ?? [])].sort() })}\n`, { mode: 0o600 });
     await fs.rename(temporary, file);
@@ -770,7 +796,7 @@ export class AgentHost {
 
   private async setGlobalSkillEnabled(name: string, enabled: boolean) {
     this.assertSkillsEditable();
-    const skills = loadSkillsFromDir({ dir: path.join(this.opts.agentDir, SKILL_DIR_NAME), source: "global" }).skills;
+    const skills = this.loadGlobalSkillCatalog().skills;
     const skill = skills.find((candidate) => candidate.name === name);
     if (!skill) throw new Error("找不到这个 Skill");
     if (this.enabledGlobalSkills === null) this.enabledGlobalSkills = new Set(skills.map((candidate) => candidate.name));
@@ -790,6 +816,7 @@ export class AgentHost {
     const skill = parsed.skills.find((candidate) => path.resolve(candidate.filePath) === path.resolve(sourceSkillFile));
     if (!skill) throw new Error("所选文件夹根目录需要包含有效的 SKILL.md");
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skill.name)) throw new Error("Skill 名称需要使用小写字母、数字和连字符");
+    if (this.loadBuiltinSkills().skills.some((candidate) => candidate.name === skill.name)) throw new Error(`“${skill.name}”是内置 Skill，不能重复导入`);
     const root = path.resolve(this.opts.agentDir, SKILL_DIR_NAME);
     const destination = path.join(root, skill.name);
     try {
@@ -799,7 +826,7 @@ export class AgentHost {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     await fs.cp(sourceDir, destination, { recursive: true, errorOnExist: true, force: false });
-    const skills = loadSkillsFromDir({ dir: root, source: "global" }).skills;
+    const skills = this.loadGlobalSkillCatalog().skills;
     this.enabledGlobalSkills = new Set([...(this.enabledGlobalSkills ?? skills.map((candidate) => candidate.name)), skill.name]);
     await this.saveEnabledGlobalSkills();
     await this.reloadSkillResources();
@@ -810,6 +837,7 @@ export class AgentHost {
     this.assertSkillsEditable();
     const root = path.resolve(this.opts.agentDir, SKILL_DIR_NAME);
     const skill = loadSkillsFromDir({ dir: root, source: "global" }).skills.find((candidate) => candidate.name === name);
+    if (!skill && this.loadBuiltinSkills().skills.some((candidate) => candidate.name === name)) throw new Error("内置 Skill 不能删除，可以停用它");
     if (!skill) throw new Error("找不到这个 Skill");
     const baseDir = path.resolve(skill.baseDir);
     if (path.dirname(baseDir) !== root) throw new Error("只能移除直接导入的 Skill 文件夹");

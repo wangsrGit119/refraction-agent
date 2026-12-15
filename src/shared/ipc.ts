@@ -41,10 +41,15 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("workspace.remove"), path: z.string().min(1) }),
   z.object({ type: z.literal("workspace.open"), path: z.string().min(1) }),
   z.object({ type: z.literal("ui.font-scale.set"), value: z.number().int().min(80).max(130) }),
+  z.object({ type: z.literal("ui.language.set"), language: z.enum(["zh-CN", "en"]) }),
   z.object({ type: z.literal("workspace.files.list"), path: z.string().optional() }),
   z.object({ type: z.literal("workspace.file.read"), path: z.string().min(1) }),
   z.object({ type: z.literal("workspace.file.open"), path: z.string().min(1) }),
   z.object({ type: z.literal("dashboard.file.read") }),
+  z.object({ type: z.literal("dashboard.data.get"), workspace: z.string().min(1), key: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/) }),
+  z.object({ type: z.literal("dashboard.data.keys"), workspace: z.string().min(1) }),
+  z.object({ type: z.literal("dashboard.data.set"), workspace: z.string().min(1), key: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/), value: z.unknown() }),
+  z.object({ type: z.literal("dashboard.data.delete"), workspace: z.string().min(1), key: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/) }),
   z.object({ type: z.literal("session.list") }),
   z.object({ type: z.literal("session.create"), workspace: z.string().min(1).optional() }),
   z.object({ type: z.literal("session.open"), path: z.string() }),
@@ -161,6 +166,7 @@ export interface SkillInfo {
   description: string;
   path: string;
   enabled: boolean;
+  source: "builtin" | "imported";
 }
 
 export interface SkillListResult {
@@ -205,6 +211,7 @@ export interface WorkspaceFilePreview {
 }
 
 export const DEFAULT_AGENT_NAME = "折光";
+export type UiLanguage = "zh-CN" | "en";
 export const DEFAULT_DASHBOARD_FILE = "personal-dashboard.html";
 
 export interface UsageInfo {
@@ -272,7 +279,7 @@ export interface Envelope {
 
 /** worker ←→ main 的内部消息 */
 export type WorkerInbound =
-  | { kind: "init"; agentDir: string; workspace: string; apiKeys: Record<string, string>; version?: string }
+  | { kind: "init"; agentDir: string; workspace: string; apiKeys: Record<string, string>; builtinSkillsDir?: string; version?: string }
   | { kind: "cmd"; id: string; command: Command; payload?: unknown }
   | { kind: "approval"; requestId: string; decision: "allow_once" | "allow_session" | "deny" };
 

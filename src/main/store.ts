@@ -11,6 +11,7 @@ interface Persisted {
   lastModel?: string;
   agentName?: string;
   fontScale?: number;
+  language?: "zh-CN" | "en";
 }
 
 /**
@@ -84,6 +85,16 @@ export class Store {
     this.config.fontScale = Math.min(130, Math.max(80, Math.round(value)));
     this.saveConfig();
     return this.fontScale;
+  }
+
+  get language(): "zh-CN" | "en" {
+    return this.config.language === "en" ? "en" : "zh-CN";
+  }
+
+  setLanguage(language: "zh-CN" | "en"): "zh-CN" | "en" {
+    this.config.language = language;
+    this.saveConfig();
+    return this.language;
   }
 
   get workspacePaths(): string[] {

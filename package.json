@@ -1,6 +1,6 @@
 {
   "name": "refraction-agent",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "type": "module",
   "description": "Customizable personal desktop AI agent",
@@ -44,6 +44,10 @@
       {
         "from": "resources/agent-icon.png",
         "to": "agent-icon.png"
+      },
+      {
+        "from": "resources/builtin-skills",
+        "to": "builtin-skills"
       }
     ],
     "artifactName": "${name}-${version}-${os}-${arch}.${ext}",

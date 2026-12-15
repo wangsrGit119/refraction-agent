@@ -43,6 +43,7 @@ transport.onMessage(async (msg) => {
         agentDir: msg.agentDir,
         workspace: msg.workspace,
         apiKeys: msg.apiKeys,
+        builtinSkillsDir: msg.builtinSkillsDir,
         version: msg.version,
         send: transport.post,
       });

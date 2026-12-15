@@ -35,12 +35,16 @@ if (!app.requestSingleInstanceLock()) {
     // 平时留空即走 userData 与设置里选的工作区。
     const agentDir = process.env["REFRACTION_AGENT_DIR"] ?? path.join(app.getPath("userData"), "pi");
     const workspace = process.env["REFRACTION_AGENT_WORKSPACE"] ?? store.workspace;
+    const builtinSkillsDir = app.isPackaged
+      ? path.join(process.resourcesPath, "builtin-skills")
+      : path.resolve(dirname, "../../resources/builtin-skills");
     store.initializeWorkspaces(workspace);
 
     supervisor = new Supervisor(resolveWorkerPath(dirname), {
       // agentDir 指向 userData/pi，隔离于用户全局 ~/.pi
       agentDir,
       workspace,
+      builtinSkillsDir,
       apiKeys: store.getCredentials(),
       version: app.getVersion(),
     });

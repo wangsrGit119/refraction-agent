@@ -1,12 +1,16 @@
 # Third-party notices / 第三方致谢
 
-Refraction Agent uses the open-source projects below. Their names, copyrights, and license terms remain with their respective authors. The repository does not claim affiliation with any listed project. This file records direct runtime and build dependencies; transitive dependencies may have their own notices in `node_modules` and in published package archives.
+Refraction Agent uses the open-source projects below. Their names, copyrights, and license terms remain with their respective authors. The repository does not claim affiliation with any listed project. This file records direct runtime and build dependencies plus bundled third-party Skills; transitive dependencies may have their own notices in `node_modules` and in published package archives.
 
-折光使用了下列开源项目。项目名称、版权和许可证条款仍归各自作者所有；本项目不代表与这些项目存在官方关联。本文件记录直接运行时和构建依赖，传递依赖可能有自己的 notices，发布时应同时保留依赖包中的许可文件。
+折光使用了下列开源项目和随应用提供的第三方 Skills。项目名称、版权和许可证条款仍归各自作者所有；本项目不代表与这些项目存在官方关联。本文件记录直接运行时、构建依赖和内置 Skills；传递依赖可能有自己的 notices，发布时应同时保留依赖包中的许可文件。
 
 | Component | Use in Refraction Agent | License | Source |
 | --- | --- | --- | --- |
 | [Pi coding agent](https://github.com/earendil-works/pi) (`@earendil-works/pi-coding-agent`) | Agent session/runtime, streaming model calls, tools, and Skills loading | MIT | [source](https://github.com/earendil-works/pi/tree/main/packages/coding-agent) |
+| [Anthropic frontend-design Skill](https://github.com/anthropics/skills/tree/c82f95b/skills/frontend-design) | Bundled UI design guidance | Apache-2.0 | [source at c82f95b](https://github.com/anthropics/skills/tree/c82f95b/skills/frontend-design); license included beside the Skill |
+| [Vercel web-design-guidelines Skill](https://github.com/vercel-labs/agent-skills/tree/18e8440/skills/web-design-guidelines) | Bundled offline UI and accessibility review guidance | MIT (declared in upstream README) | [source at 18e8440](https://github.com/vercel-labs/agent-skills/tree/18e8440/skills/web-design-guidelines); local MIT text is included because upstream has no standalone license file; guidelines snapshot pinned to [434b7f9](https://github.com/vercel-labs/web-interface-guidelines/tree/434b7f91364665f2f733b310ec54809bf8f37937) |
+| [Superpowers verification-before-completion Skill](https://github.com/obra/superpowers/tree/522986d/skills/verification-before-completion) | Bundled verification workflow | MIT | [source at 522986d](https://github.com/obra/superpowers/tree/522986d/skills/verification-before-completion); license included beside the Skill |
+| Personal library Skill | Locally authored guidance for saving user-requested conversation content into the workspace library | MIT, under this repository's license | `resources/builtin-skills/personal-library/SKILL.md` |
 | [Electron](https://github.com/electron/electron) | Desktop shell and secure IPC boundary | MIT | [source](https://github.com/electron/electron) |
 | [React](https://github.com/facebook/react) / React DOM | Renderer UI | MIT | [source](https://github.com/facebook/react) |
 | [Zustand](https://github.com/pmndrs/zustand) | Renderer state management | MIT | [source](https://github.com/pmndrs/zustand) |

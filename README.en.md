@@ -13,6 +13,9 @@ Refraction Agent is a locally running desktop AI workspace for macOS, Windows, a
 - Stream responses and tool activity, including files being generated or edited and line counts.
 - Browse and preview workspace files in a resizable side panel. Local HTML runs in a sandbox with network access disabled.
 - Manage global Skills: import, enable, disable, or remove them. Workspace Skills live in `.refraction-agent/skills/`.
+- Built-in Skills for interface design, UI guideline reviews, and completion checks. They work offline and can be disabled individually.
+- A Library page for local Markdown organized by work, learning, life, health, finance, and other. The built-in library Skill files content when you ask to save it.
+- Switch the interface between Simplified Chinese and English. Changes apply immediately and are saved locally.
 - Keep optional project memory in `.refraction-agent/MEMORY.md`; global credentials stay in the app data directory.
 - Review risk-based tool approvals, with default confirmation and full authorization modes.
 - Optional request diagnostics are off by default and omit chat content, API keys, and request headers.
@@ -58,22 +61,29 @@ Set the provider URL to `http://127.0.0.1:8787/v1`, choose the OpenAI-compatible
 
 ## Workspaces and Skills
 
-The dashboard always reads `personal-dashboard.html` from the default workspace root. If the file is missing, the dashboard offers a generation guide. Its action creates a conversation in the default workspace and fills in a suggested prompt for you to edit and send. You can also ask the Agent to create or update this file yourself. Return to the dashboard or refresh it to load the result. HTML supports offline script interaction, with network access and browser persistent storage unavailable.
+The dashboard always reads `personal-dashboard.html` from the default workspace root. If the file is missing, the dashboard offers a generation guide that opens a conversation with a suggested prompt. When a dashboard exists, **Adjust** opens a prompt that asks the Agent to read and preserve the existing layout and data before changing it. Dashboard HTML supports offline scripts, but cannot access the network or browser storage. The app injects an async `window.dashboardData` API with `get(key)`, `set(key, value)`, `delete(key)`, and `keys()` for persistent data. JSON is stored in `.refraction-agent/dashboard/data.json` and survives refreshes and restarts. Keys may contain ASCII letters, digits, and `._:-`; each value is limited to 256 KB, total storage to 5 MB, and 2,000 keys.
+
+Choose any system folder as the default directory for new conversations in **Settings → Workspaces**, or restore the app's default directory. Existing conversations and files are not moved. In **Settings → Display & Font**, adjust the overall app text size or switch between Simplified Chinese and English. Your language choice is retained after a restart. The Windows installer includes a page for choosing the installation directory.
 
 The app creates `.refraction-agent/` in each workspace:
-
-Choose any system folder as the default directory for new conversations in **Settings → Workspaces**, or restore the app's default directory. Existing conversations and files are not moved. Adjust the overall app text size in **Settings → Display & Font**. The Windows installer includes a page for choosing the installation directory.
 
 ```text
 your-workspace/
 └── .refraction-agent/
     ├── MEMORY.md
+    ├── dashboard/
+    │   └── data.json
+    ├── 资料库/
+    │   └── 工作/
+    │       └── YYYY-MM-DD-short-title.md
     └── skills/
         └── skill-name/
             └── SKILL.md
 ```
 
-Skills follow the Agent Skills format: put a `SKILL.md` with YAML frontmatter in its own directory and include at least `name` and `description`. Import global Skills from **Settings → Skills**. A workspace Skill takes precedence over a global Skill with the same name. Project memory and Skills are ordinary files that you can inspect, back up, or commit. Only use third-party Skills you trust.
+Skills follow the Agent Skills format: put a `SKILL.md` with YAML frontmatter in its own directory and include at least `name` and `description`. Built-ins include Anthropic's interface design Skill, Vercel's UI guideline review, Superpowers' verification-before-completion, and an automatic personal library Skill. They work offline and can be enabled or disabled individually on the standalone **Skills** page; built-in entries cannot be removed. The Library page reads Markdown from `资料库/<category>/YYYY-MM-DD-short-title.md` in the active workspace. Category directories use the names 工作, 学习, 生活, 健康, 财务, and 其他. When you ask to save something from the conversation, the agent can select the library Skill from context without adding it manually. You can also import global Skills. A workspace Skill takes precedence over a global Skill with the same name. Project memory and Skills are ordinary files that you can inspect, back up, or commit. Only use third-party Skills you trust. Sources and licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The Pi SDK enables automatic context compaction by default. With the current SDK settings, it compacts when estimated context exceeds the model limit minus 16,384 tokens and aims to keep the latest 20,000 tokens. The summary is stored in that conversation's history. This differs from long-term memory: workspace memory lives in `.refraction-agent/MEMORY.md`, while global memory lives in `memory/MEMORY.md` under the app data directory. Both are added to the system prompt as background, up to 6,000 characters each. Workspace memory takes precedence over global memory, and the current user instruction takes precedence over both.
 
 The repository includes an importable [code review Skill example](examples/skills/code-review/SKILL.md).
 

@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import { defaultSchema } from "rehype-sanitize";
 import { extractText, useStore, type ChatMessage, type FileChange, type ToolState } from "../store";
+import { t } from "../i18n";
 import { Icon } from "./Icon";
 
 type Item =
@@ -113,8 +114,8 @@ export function Chat() {
     >
       {items.length === 0 && !streaming && !waiting && (
         <div className="chat-hint">
-          <p>描述一个任务，Agent 会读写文件、执行命令来把它做完。</p>
-          <p className="muted">写操作与命令执行都会先征求你的同意。</p>
+          <p>{t("描述一个任务，Agent 会读写文件、执行命令来把它做完。", "Describe a task. Your agent can read and write files, run commands, and get it done.")}</p>
+          <p className="muted">{t("写操作与命令执行都会先征求你的同意。", "File changes and commands ask for your approval first.")}</p>
         </div>
       )}
 
@@ -147,7 +148,7 @@ function Thinking({ retry }: { retry: string | null }) {
           <i />
           <i />
         </span>
-        <span className="thinking-text">{retry ?? "思考中…"}</span>
+        <span className="thinking-text">{retry ? t(retry) : t("思考中…", "Thinking…")}</span>
       </div>
     </div>
   );
@@ -170,7 +171,7 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
           <div className="avatar"><AgentFace /></div>
           <div className="body">
             <p className="plain">
-              {message.stopReason === "aborted" ? "本轮已中止。" : "这轮没有产出内容（模型调用失败）。"}
+              {message.stopReason === "aborted" ? t("本轮已中止。", "This turn was stopped.") : t("这轮没有产出内容（模型调用失败）。", "No content was produced (the model call failed).")}
             </p>
           </div>
         </div>
@@ -181,7 +182,7 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
 
   return (
     <div className={`msg ${isUser ? "user" : "assistant"}`}>
-      <div className="avatar">{isUser ? "你" : <AgentFace />}</div>
+      <div className="avatar">{isUser ? t("你", "You") : <AgentFace />}</div>
       <div className="body">
         {isUser ? (
           <>
@@ -197,8 +198,8 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
             )}
             {skillNames.map((name, index) => (
               <div className="msg-attachments msg-skills" key={`${name}-${index}`}>
-                <span className="msg-attachment msg-skill" title={`已使用技能：${name}`}>
-                  <Icon name="spark" size={12} /><span>技能：{name}</span>
+                <span className="msg-attachment msg-skill" title={t(`已使用技能：${name}`, `Skill used: ${name}`)}>
+                  <Icon name="spark" size={12} /><span>{t("技能：", "Skill: ")}{name}</span>
                 </span>
               </div>
             ))}
@@ -270,26 +271,26 @@ function ToolCard({ tool }: { tool: ToolState }) {
 function fileToolDetails(tool: ToolState): { path: string; progress: string; count: string; preview?: string } | null {
   if (tool.toolName !== "write" && tool.toolName !== "edit") return null;
   const args = tool.args && typeof tool.args === "object" ? tool.args as Record<string, unknown> : {};
-  const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : "正在确定文件路径…";
+  const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : t("正在确定文件路径…", "Finding file path…");
   if (tool.toolName === "write") {
     const content = typeof args.content === "string" ? args.content : "";
     const lines = content ? content.split(/\r\n|\r|\n/) : [];
     if (/(?:\r\n|\r|\n)$/.test(content)) lines.pop();
-    const progress = tool.status === "preparing" ? "正在生成内容" : tool.status === "running" ? "正在写入文件" : tool.status === "error" ? "写入失败" : "已写入文件";
-    return { path, progress, count: `约 ${lines.length} 行`, ...(tool.status === "preparing" || tool.status === "running" ? { preview: lines.slice(-12).join("\n") } : {}) };
+    const progress = tool.status === "preparing" ? t("正在生成内容", "Generating content") : tool.status === "running" ? t("正在写入文件", "Writing file") : tool.status === "error" ? t("写入失败", "Write failed") : t("已写入文件", "File written");
+    return { path, progress, count: t(`约 ${lines.length} 行`, `~${lines.length} lines`), ...(tool.status === "preparing" || tool.status === "running" ? { preview: lines.slice(-12).join("\n") } : {}) };
   }
   const edits = Array.isArray(args.edits) ? args.edits.length : 0;
-  const progress = tool.status === "preparing" ? "正在生成修改" : tool.status === "running" ? "正在应用修改" : tool.status === "error" ? "修改失败" : "已修改文件";
-  return { path, progress, count: `${edits} 处修改` };
+  const progress = tool.status === "preparing" ? t("正在生成修改", "Preparing changes") : tool.status === "running" ? t("正在应用修改", "Applying changes") : tool.status === "error" ? t("修改失败", "Edit failed") : t("已修改文件", "File updated");
+  return { path, progress, count: t(`${edits} 处修改`, `${edits} edits`) };
 }
 
 function FileChanges({ changes }: { changes: FileChange[] }) {
-  return <section className="chat-file-changes" aria-label="本轮文件变更">
-    <strong>本轮文件变更</strong>
+  return <section className="chat-file-changes" aria-label={t("本轮文件变更", "Files changed this turn")}>
+    <strong>{t("本轮文件变更", "Files changed this turn")}</strong>
     {changes.map((change) => <div key={change.path} className="chat-file-change">
       <Icon name="file" size={14} />
       <span title={change.path}>{change.path}</span>
-      <small>{change.action === "write" ? `写入 · ${change.lines ?? 0} 行` : `修改 · ${change.edits ?? 0} 处`}</small>
+      <small>{change.action === "write" ? t(`写入 · ${change.lines ?? 0} 行`, `Wrote · ${change.lines ?? 0} lines`) : t(`修改 · ${change.edits ?? 0} 处`, `Edited · ${change.edits ?? 0} changes`)}</small>
     </div>)}
   </section>;
 }
