@@ -45,6 +45,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("workspace.files.list"), path: z.string().optional() }),
   z.object({ type: z.literal("workspace.file.read"), path: z.string().min(1) }),
   z.object({ type: z.literal("workspace.file.open"), path: z.string().min(1) }),
+  z.object({ type: z.literal("library.files.list"), path: z.string().optional() }),
+  z.object({ type: z.literal("library.file.read"), path: z.string().min(1) }),
+  z.object({ type: z.literal("library.open") }),
   z.object({ type: z.literal("dashboard.file.read") }),
   z.object({ type: z.literal("dashboard.data.get"), workspace: z.string().min(1), key: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/) }),
   z.object({ type: z.literal("dashboard.data.keys"), workspace: z.string().min(1) }),
@@ -279,7 +282,7 @@ export interface Envelope {
 
 /** worker ←→ main 的内部消息 */
 export type WorkerInbound =
-  | { kind: "init"; agentDir: string; workspace: string; apiKeys: Record<string, string>; builtinSkillsDir?: string; version?: string }
+  | { kind: "init"; agentDir: string; workspace: string; apiKeys: Record<string, string>; builtinSkillsDir?: string; libraryDir?: string; version?: string }
   | { kind: "cmd"; id: string; command: Command; payload?: unknown }
   | { kind: "approval"; requestId: string; decision: "allow_once" | "allow_session" | "deny" };
 

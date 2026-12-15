@@ -241,6 +241,23 @@ export function registerIpc(
       case "workspace.file.read":
         return readWorkspaceFile(store.workspace, cmd.path);
 
+      case "library.files.list": {
+        const root = await ensureLibraryDirectory();
+        return { ...await listWorkspaceFiles(root, cmd.path ?? "."), root };
+      }
+
+      case "library.file.read": {
+        const root = await ensureLibraryDirectory();
+        return readWorkspaceFile(root, cmd.path);
+      }
+
+      case "library.open": {
+        const root = await ensureLibraryDirectory();
+        const error = await shell.openPath(root);
+        if (error) throw new Error(error);
+        return { ok: true };
+      }
+
       case "dashboard.file.read": {
         try {
           await fs.access(path.join(store.defaultWorkspace, DEFAULT_DASHBOARD_FILE));
@@ -339,6 +356,21 @@ async function resolveWorkspacePath(workspace: string, requested: string): Promi
     throw new Error("只能预览当前工作区内的文件");
   }
   return { root, target };
+}
+
+async function ensureLibraryDirectory(): Promise<string> {
+  const documents = await fs.realpath(app.getPath("documents"));
+  const appFolder = path.join(documents, "折光");
+  try { await fs.mkdir(appFolder, { mode: 0o700 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  const appFolderInfo = await fs.lstat(appFolder);
+  if (!appFolderInfo.isDirectory() || appFolderInfo.isSymbolicLink()) throw new Error("折光资料目录必须是普通文件夹");
+  const library = path.join(appFolder, "资料库");
+  try { await fs.mkdir(library, { mode: 0o700 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  const info = await fs.lstat(library);
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("资料库目录必须是普通文件夹");
+  return await fs.realpath(library);
 }
 
 const DASHBOARD_DATA_LIMIT = 5 * 1024 * 1024;

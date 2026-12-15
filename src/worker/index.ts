@@ -44,6 +44,7 @@ transport.onMessage(async (msg) => {
         workspace: msg.workspace,
         apiKeys: msg.apiKeys,
         builtinSkillsDir: msg.builtinSkillsDir,
+        libraryDir: msg.libraryDir,
         version: msg.version,
         send: transport.post,
       });

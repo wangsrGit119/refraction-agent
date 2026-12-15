@@ -10,11 +10,12 @@ Use this skill whenever the user wants information from the conversation preserv
 
 ## Storage location
 
-- Use the active workspace root as the root for this conversation.
-- Save entries under `资料库/<类别>/` within that workspace.
-- Create the `资料库` directory and category directory when needed.
-- Keep all library files inside the active workspace. Do not write to the application data directory, home directory, or another workspace.
-- The Library page in the app browses this `资料库/` folder in the currently active workspace.
+- Use the absolute library directory supplied in the system instructions for this application.
+- Save entries under `<library root>/<类别>/`.
+- The library is shared across all workspaces on this device. Do not create a separate copy inside a workspace.
+- Create the library root and category directory when needed.
+- Keep all library files inside the supplied library root.
+- The Library page browses this directory regardless of the active workspace.
 
 ## Categories
 
@@ -60,7 +61,7 @@ Choose one of these fixed category folder names. Use `其他` when no category f
 1. Identify the specific answer, decision, plan, or information the user wants saved. Include relevant context from the current conversation, not unrelated prior topics.
 2. Choose one fixed category and today's local date.
 3. Check the matching category folder for an existing entry with the same date and slug. Update it when it is the same subject.
-4. Create or update the Markdown file at `资料库/<类别>/YYYY-MM-DD-<slug>.md`.
+4. Create or update the Markdown file at `<library root>/<类别>/YYYY-MM-DD-<slug>.md`.
 5. Confirm the saved title, category, and workspace relative path in the response. If the write fails, state that clearly and do not claim it was saved.
 
 When no save or archive intent is present, answer normally and do not add anything to the library.

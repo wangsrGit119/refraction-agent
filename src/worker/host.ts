@@ -49,6 +49,7 @@ export interface HostOptions {
   workspace: string;
   apiKeys: Record<string, string>;
   builtinSkillsDir?: string;
+  libraryDir?: string;
   version?: string;
   send: (msg: WorkerOutbound) => void;
 }
@@ -224,6 +225,7 @@ export class AgentHost {
           };
         },
         appendSystemPrompt: [
+          `When the user asks to save conversation knowledge in their personal library, use this exact local directory: ${this.libraryDirectory()}. Store entries there following the personal-library Skill. This directory is shared across workspaces.`,
           ...(process.platform === "win32" ? [
             "Windows command execution uses PowerShell. Run commands with the PowerShell tool and PowerShell syntax. Treat the current working directory as the active workspace. For archive extraction, create a folder inside the active workspace using the archive name, then use Expand-Archive with that folder as DestinationPath. Keep extracted files and other generated outputs inside the active workspace unless the user explicitly chooses another location.",
           ] : []),
@@ -752,6 +754,10 @@ export class AgentHost {
   private loadBuiltinSkills(): LoadedSkills {
     if (this.opts.builtinSkillsDir) return loadSkillsFromDir({ dir: this.opts.builtinSkillsDir, source: "global" });
     return { skills: [], diagnostics: [] } as LoadedSkills;
+  }
+
+  private libraryDirectory(): string {
+    return path.resolve(this.opts.libraryDir ?? path.join(this.opts.agentDir, "..", "资料库"));
   }
 
   private loadGlobalSkillCatalog() {

@@ -35,6 +35,7 @@ if (!app.requestSingleInstanceLock()) {
     // 平时留空即走 userData 与设置里选的工作区。
     const agentDir = process.env["REFRACTION_AGENT_DIR"] ?? path.join(app.getPath("userData"), "pi");
     const workspace = process.env["REFRACTION_AGENT_WORKSPACE"] ?? store.workspace;
+    const libraryDir = path.join(app.getPath("documents"), "折光", "资料库");
     const builtinSkillsDir = app.isPackaged
       ? path.join(process.resourcesPath, "builtin-skills")
       : path.resolve(dirname, "../../resources/builtin-skills");
@@ -45,6 +46,7 @@ if (!app.requestSingleInstanceLock()) {
       agentDir,
       workspace,
       builtinSkillsDir,
+      libraryDir,
       apiKeys: store.getCredentials(),
       version: app.getVersion(),
     });

@@ -134,6 +134,8 @@ interface Store {
   setFontScale: (value: number) => Promise<void>;
   setLanguage: (language: UiLanguage) => Promise<void>;
   openWorkspaceFolder: (path: string) => Promise<void>;
+  openWorkspaceFile: (path: string) => Promise<void>;
+  openLibraryFolder: () => Promise<void>;
   resolveApproval: (decision: "allow_once" | "allow_session" | "deny") => Promise<void>;
   setModel: (provider: string, id: string) => Promise<void>;
   setThinking: (level: ThinkingLevel) => Promise<void>;
@@ -475,6 +477,14 @@ export const useStore = create<Store>((set, get) => ({
 
   openWorkspaceFolder: async (path) => {
     await guarded(() => window.refractionAgent.invoke({ type: "workspace.open", path }));
+  },
+
+  openWorkspaceFile: async (path) => {
+    await guarded(() => window.refractionAgent.invoke({ type: "workspace.file.open", path }));
+  },
+
+  openLibraryFolder: async () => {
+    await guarded(() => window.refractionAgent.invoke({ type: "library.open" }));
   },
 
   resolveApproval: async (decision) => {

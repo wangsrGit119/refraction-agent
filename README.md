@@ -65,7 +65,7 @@ npm run mock-llm
 
 可在“设置 → 工作区”选择系统中的任意文件夹作为新建对话的默认目录，也可以恢复到应用默认目录；现有对话和文件不会移动。“设置 → 显示与字体”可调节应用整体字号，也可在简体中文与 English 之间切换，重启后会保留选择。Windows 安装向导提供安装目录选择页。
 
-每个工作区初始化时会创建 `.refraction-agent/`。目录结构如下：
+每个工作区初始化时会创建 `.refraction-agent/`；资料库独立保存在应用数据目录中，在本机的所有工作区共享。目录结构如下：
 
 ```text
 your-workspace/
@@ -73,15 +73,14 @@ your-workspace/
     ├── MEMORY.md
     ├── dashboard/
     │   └── data.json
-    ├── 资料库/
-    │   └── 类别/
-    │       └── YYYY-MM-DD-short-title.md
     └── skills/
         └── skill-name/
             └── SKILL.md
 ```
 
-Skill 使用 Agent Skills 格式：在独立目录中放置带 YAML frontmatter 的 `SKILL.md`，至少包含 `name` 和 `description`。首批随应用离线提供 Anthropic 的界面设计 Skill、Vercel 的 UI 规范检查 Skill、Superpowers 的完成前验证 Skill，以及自动整理对话内容的资料库 Skill；可在侧栏独立的“Skills”页面中启用或停用，内置项不可删除。资料库内容保存在当前工作区 `资料库/<类别>/YYYY-MM-DD-short-title.md`，使用 UTF-8 Markdown，按工作、学习、生活、健康、财务和其他分类。表达加入或保存到资料库的意图时，Agent 会根据对话上下文自动选择资料库 Skill，无需手动添加。你也可以导入其他全局 Skills；工作区中同名 Skill 优先。项目记忆与 Skills 是普通文件，可以自行检查、备份或纳入版本控制。只有你信任其内容时才使用第三方 Skill。技能来源与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+资料库位于系统“文稿”目录下的 `折光/资料库/<类别>/YYYY-MM-DD-short-title.md`，使用 UTF-8 Markdown。它在本机所有工作区共享，方便查找和备份。类别包括工作、学习、生活、健康、财务和其他。对话中表达加入或保存到资料库的意图时，Agent 会根据上下文自动选择资料库 Skill。点击回答中的工作区文件引用会使用系统默认应用打开文件。
+
+Skill 使用 Agent Skills 格式：在独立目录中放置带 YAML frontmatter 的 `SKILL.md`，至少包含 `name` 和 `description`。首批随应用离线提供 Anthropic 的界面设计 Skill、Vercel 的 UI 规范检查 Skill、Superpowers 的完成前验证 Skill，以及自动整理对话内容的资料库 Skill；可在侧栏独立的“Skills”页面中启用或停用，内置项不可删除。你也可以导入其他全局 Skills；工作区中同名 Skill 优先。项目记忆与 Skills 是普通文件，可以自行检查、备份或纳入版本控制。只有你信任其内容时才使用第三方 Skill。技能来源与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 Pi SDK 默认启用上下文自动压缩。当前 SDK 设置在估算上下文超过模型上限减去 16,384 tokens 时触发压缩，并尽量保留最近 20,000 tokens；压缩摘要写入当前会话记录。它与长期记忆分开：工作区记忆保存在 `.refraction-agent/MEMORY.md`，全局记忆保存在应用数据目录的 `memory/MEMORY.md`，两者作为背景加入系统提示词，每份最多注入 6,000 个字符。工作区记忆优先于全局记忆，用户当前指令优先级最高。
 

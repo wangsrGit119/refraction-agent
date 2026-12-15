@@ -159,7 +159,7 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
   const text = extractText(message.content);
   const attachmentNames = message.attachments ?? [];
   const skillNames = message.skills ?? [];
-  const previewWorkspaceFile = useStore((s) => s.previewWorkspaceFile);
+  const openWorkspaceFile = useStore((s) => s.openWorkspaceFile);
   const failed = !isUser && (message.stopReason === "error" || message.stopReason === "aborted");
 
   // 出错时 pi 发的是一条 content 为空的 assistant 消息。
@@ -215,11 +215,14 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
                   event.preventDefault();
                   let filePath = href;
                   if (href.startsWith("file://")) {
-                    try { filePath = decodeURIComponent(new URL(href).pathname); } catch { /* Keep the original path for a useful preview error. */ }
+                    try {
+                      filePath = decodeURIComponent(new URL(href).pathname);
+                      if (/^\/[a-z]:\//i.test(filePath)) filePath = filePath.slice(1);
+                    } catch { /* Keep the original path for a useful open error. */ }
                   } else {
                     try { filePath = decodeURIComponent(filePath); } catch { /* Keep literal percent sequences as-is. */ }
                   }
-                  previewWorkspaceFile(filePath.split(/[?#]/, 1)[0]);
+                  void openWorkspaceFile(filePath.split(/[?#]/, 1)[0]);
                 }}>{children}</a>;
               },
             }}>

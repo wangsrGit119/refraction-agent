@@ -65,7 +65,7 @@ The dashboard always reads `personal-dashboard.html` from the default workspace 
 
 Choose any system folder as the default directory for new conversations in **Settings → Workspaces**, or restore the app's default directory. Existing conversations and files are not moved. In **Settings → Display & Font**, adjust the overall app text size or switch between Simplified Chinese and English. Your language choice is retained after a restart. The Windows installer includes a page for choosing the installation directory.
 
-The app creates `.refraction-agent/` in each workspace:
+The app creates `.refraction-agent/` in each workspace. The personal library lives separately in Documents and is shared across workspaces on this device:
 
 ```text
 your-workspace/
@@ -73,15 +73,14 @@ your-workspace/
     ├── MEMORY.md
     ├── dashboard/
     │   └── data.json
-    ├── 资料库/
-    │   └── 工作/
-    │       └── YYYY-MM-DD-short-title.md
     └── skills/
         └── skill-name/
             └── SKILL.md
 ```
 
-Skills follow the Agent Skills format: put a `SKILL.md` with YAML frontmatter in its own directory and include at least `name` and `description`. Built-ins include Anthropic's interface design Skill, Vercel's UI guideline review, Superpowers' verification-before-completion, and an automatic personal library Skill. They work offline and can be enabled or disabled individually on the standalone **Skills** page; built-in entries cannot be removed. The Library page reads Markdown from `资料库/<category>/YYYY-MM-DD-short-title.md` in the active workspace. Category directories use the names 工作, 学习, 生活, 健康, 财务, and 其他. When you ask to save something from the conversation, the agent can select the library Skill from context without adding it manually. You can also import global Skills. A workspace Skill takes precedence over a global Skill with the same name. Project memory and Skills are ordinary files that you can inspect, back up, or commit. Only use third-party Skills you trust. Sources and licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The personal library is stored in the system Documents folder at `折光/资料库/<category>/YYYY-MM-DD-short-title.md`, using UTF-8 Markdown. It is shared across workspaces on this device and easy to find and back up. Categories are 工作, 学习, 生活, 健康, 财务, and 其他. When you ask to save conversation content, the agent can select the library Skill from context without adding it manually. Clicking a workspace file reference in an answer opens it with the system's default application.
+
+Skills follow the Agent Skills format: put a `SKILL.md` with YAML frontmatter in its own directory and include at least `name` and `description`. Built-ins include Anthropic's interface design Skill, Vercel's UI guideline review, Superpowers' verification-before-completion, and an automatic personal library Skill. They work offline and can be enabled or disabled individually on the standalone **Skills** page; built-in entries cannot be removed. You can also import global Skills. A workspace Skill takes precedence over a global Skill with the same name. Project memory and Skills are ordinary files that you can inspect, back up, or commit. Only use third-party Skills you trust. Sources and licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 The Pi SDK enables automatic context compaction by default. With the current SDK settings, it compacts when estimated context exceeds the model limit minus 16,384 tokens and aims to keep the latest 20,000 tokens. The summary is stored in that conversation's history. This differs from long-term memory: workspace memory lives in `.refraction-agent/MEMORY.md`, while global memory lives in `memory/MEMORY.md` under the app data directory. Both are added to the system prompt as background, up to 6,000 characters each. Workspace memory takes precedence over global memory, and the current user instruction takes precedence over both.
 
