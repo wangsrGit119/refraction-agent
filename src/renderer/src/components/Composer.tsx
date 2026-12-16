@@ -18,6 +18,7 @@ export function Composer({ disabled }: { disabled: boolean }) {
   const abort = useStore((s) => s.abort);
   const isStreaming = useStore((s) => s.session?.isStreaming ?? false);
   const workspace = useStore((s) => s.workspace);
+  const hasConversation = useStore((s) => s.messages.length > 0);
   const agentName = useStore((s) => s.agentName);
   const workspaces = useStore((s) => s.workspaces);
   const switchWorkspace = useStore((s) => s.switchWorkspace);
@@ -82,11 +83,11 @@ export function Composer({ disabled }: { disabled: boolean }) {
             {skillMenuOpen && <div className="composer-skill-menu">{skills.length ? skills.map((skill) => <button key={skill.name} title={skill.description} onClick={() => { setSelectedSkill(skill.name); setMenuOpen(false); setSkillMenuOpen(false); }}>{skill.name}</button>) : <span>{t("暂无可用技能")}</span>}</div>}
           </div>}
         </div>
-        <select className="composer-chip workspace-chip" value={workspace} disabled={navigationBusy} title={workspace} aria-label={t("切换工作区")} onChange={(event) => { if (event.target.value === "__add_workspace__") void pickWorkspace(); else void switchWorkspace(event.target.value); }}>
+        {!hasConversation && <select className="composer-chip workspace-chip" value={workspace} disabled={navigationBusy} title={workspace} aria-label={t("切换工作区")} onChange={(event) => { if (event.target.value === "__add_workspace__") void pickWorkspace(); else void switchWorkspace(event.target.value); }}>
           {workspaces.map((item) => <option key={item.path} value={item.path}>{item.isDefault ? t("默认工作区") : item.name}</option>)}
           {!workspaces.length && <option value={workspace}>{shortPath(workspace)}</option>}
           <option value="__add_workspace__">＋ {t("添加工作区")}…</option>
-        </select>
+        </select>}
         <ContextMeter key={`${sessionId}/${currentKey}`} used={usage?.contextTokens ?? null} percent={usage?.contextPercent ?? null} limit={usage?.contextWindow || contextWindow} />
         <select className="composer-chip model-chip" value={currentKey} disabled={!availableModels.length} onChange={(event) => { const [provider, ...rest] = event.target.value.split("/"); void setModel(provider, rest.join("/")); }} title={t("选择模型")}>{!currentKey && <option value="">{t("选择模型")}</option>}{availableModels.map((model) => <option key={`${model.provider}/${model.id}`} value={`${model.provider}/${model.id}`}>{model.name}</option>)}</select>
         <select className="composer-chip thinking-chip" value={thinking} disabled={navigationBusy || !canChangeThinking} onChange={(event) => void setThinking(event.target.value as ThinkingLevel)} title={canChangeThinking ? t("思考强度", "Reasoning effort") : t("当前模型未启用可调思考能力，可在设置中编辑模型")} aria-label={t("思考强度", "Reasoning effort")}>{(thinkingLevels?.length ? thinkingLevels : [thinking]).map((level) => <option key={level} value={level}>{t(THINKING_LABELS[level], THINKING_LABELS_EN[level])}</option>)}</select>
