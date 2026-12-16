@@ -22,6 +22,13 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("debug.set"), enabled: z.boolean() }),
   z.object({ type: z.literal("debug.clear") }),
   z.object({ type: z.literal("debug.openFolder") }),
+  z.object({ type: z.literal("update.status") }),
+  z.object({ type: z.literal("update.check") }),
+  z.object({ type: z.literal("update.download") }),
+  z.object({ type: z.literal("update.install") }),
+  z.object({ type: z.literal("update.openRelease") }),
+  // Main-only handshake that checks every session before installing an app update.
+  z.object({ type: z.literal("runtime.checkIdle") }),
   z.object({ type: z.literal("skill.list") }),
   z.object({ type: z.literal("skill.available") }),
   z.object({ type: z.literal("skill.import") }),
@@ -103,6 +110,15 @@ export type Command = z.infer<typeof CommandSchema>;
 
 export type ThinkingLevel = "off" | "low" | "medium" | "high";
 export type PermissionMode = "default" | "full";
+
+export interface UpdateStatus {
+  phase: "unsupported" | "idle" | "checking" | "available" | "downloading" | "downloaded" | "installing" | "up-to-date" | "error";
+  currentVersion: string;
+  availableVersion?: string;
+  percent?: number;
+  /** macOS packages are unsigned, so updates must be downloaded and installed manually. */
+  manualDownload: boolean;
+}
 
 export interface RequestDebugEntry {
   ts: string;

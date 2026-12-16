@@ -24,6 +24,8 @@ jobs:
       - run: npm run test:request-debug
       - run: npm run test:composer-prompt
       - run: npm run test:hardening
+      - run: npm run test:updater
+      - run: npm run test:update-metadata
       - run: npm run worker:smoke
       - run: npm run smoke:skills
       - run: npm run smoke:session-delete
@@ -80,6 +82,8 @@ jobs:
             release/*.exe
             release/*.AppImage
             release/*.deb
+            release/latest*.yml
+            release/*.blockmap
           if-no-files-found: error
           retention-days: 3
 
@@ -91,8 +95,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
-          path: release
-          merge-multiple: true
+          path: artifacts
+      - name: Assemble update metadata and release assets
+        run: |
+          mkdir release
+          find artifacts -type f ! -name latest-mac.yml -exec cp {} release/ \;
+          node scripts/merge-mac-update-metadata.mjs \
+            artifacts/release-macOS-ARM64/latest-mac.yml \
+            artifacts/release-macOS-x64/latest-mac.yml \
+            release/latest-mac.yml
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}

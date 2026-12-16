@@ -5,11 +5,13 @@ import { randomUUID } from "node:crypto";
 import { CommandSchema, DEFAULT_DASHBOARD_FILE, type Command, type SessionSnapshot, type SessionSummary } from "@shared/ipc";
 import type { Store } from "./store.js";
 import type { Supervisor } from "./supervisor.js";
+import type { UpdateController } from "./updater.js";
 
 export function registerIpc(
   store: Store,
   supervisor: Supervisor,
   getWindow: () => BrowserWindow | null,
+  updater?: UpdateController,
 ): void {
   let dashboardDataQueue: Promise<void> = Promise.resolve();
   const pickedAttachments = new Set<string>();
@@ -30,6 +32,28 @@ export function registerIpc(
         if (error) throw new Error(error);
         return { ok: true };
       }
+      case "update.status":
+        return updater?.getStatus() ?? null;
+      case "update.check":
+        return updater?.check() ?? null;
+      case "update.download":
+        return updater?.download() ?? null;
+      case "update.install":
+        if (updater?.getStatus().phase !== "downloaded") return updater?.getStatus() ?? null;
+        await supervisor.prepareForUpdate();
+        try {
+          const status = updater.install();
+          if (status.phase !== "installing") supervisor.cancelUpdatePreparation();
+          return status;
+        } catch (error) {
+          supervisor.cancelUpdatePreparation();
+          throw error;
+        }
+      case "update.openRelease":
+        await updater?.openRelease();
+        return { ok: true };
+      case "runtime.checkIdle":
+        throw new Error("只能由应用内部检查更新安装状态");
       case "skill.import": {
         const win = getWindow();
         if (!win) return null;

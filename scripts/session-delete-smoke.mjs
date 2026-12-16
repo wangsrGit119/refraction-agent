@@ -108,10 +108,12 @@ try {
   const streamingStart = events.length;
   await request({ type: "prompt.send", text: "hold this response" });
   await waitFor(() => !!heldResponse);
+  assert.deepEqual(await request({ type: "runtime.checkIdle" }), { idle: false }, "The Worker must block updates while a foreground response is active");
   await assert.rejects(request({ type: "session.delete", path: second.sessionPath }), /请结束或停止/);
   await access(second.sessionPath);
   finishResponse(heldResponse);
   await waitFor(() => settledSince(streamingStart));
+  assert.deepEqual(await request({ type: "runtime.checkIdle" }), { idle: true }, "The Worker may permit updates after the response settles");
 
   const active = await request({ type: "session.delete", path: second.sessionPath });
   assert.equal(active.active, true);

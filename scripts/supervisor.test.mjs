@@ -28,7 +28,8 @@ class Worker extends EventEmitter {
       } else if (message.command.type === "session.create") {
         this.snapshot = state("chosen-session", message.command.workspace);
         data = this.snapshot;
-      } else data = { ok: true };
+      } else if (message.command.type === "runtime.checkIdle") data = { idle: true };
+      else data = { ok: true };
       this.emit("message", { kind: "reply", id: message.id, ok: true, data });
     });
   }
@@ -71,6 +72,27 @@ test("restores the last foreground conversation before publishing ready, without
   assert.equal(recovered[0].event.kind, "ready");
   assert.equal(child.messages.some((message) => message.command?.type === "prompt.send"), false);
   assert.ok(events.every((event, index) => event.seq === index + 1), "Every event across worker restarts must have a unique increasing sequence");
+});
+
+test("update installation locks new prompts and can be cancelled after a failed check", async (t) => {
+  const { supervisor } = fixture(t);
+  await boot(supervisor);
+  await supervisor.prepareForUpdate();
+  await assert.rejects(supervisor.request({ type: "prompt.send", text: "blocked during update" }), /安装应用更新/);
+  supervisor.cancelUpdatePreparation();
+  await supervisor.request({ type: "prompt.send", text: "allowed after update is cancelled" });
+});
+
+test("update installation rejects any foreground or background activity reported by the worker", async (t) => {
+  const { supervisor } = fixture(t);
+  nextHandler = (message, child) => {
+    if (message.command.type !== "runtime.checkIdle") return false;
+    queueMicrotask(() => child.emit("message", { kind: "reply", id: message.id, ok: true, data: { idle: false } }));
+    return true;
+  };
+  await boot(supervisor);
+  await assert.rejects(supervisor.prepareForUpdate(), /正在运行/);
+  await supervisor.request({ type: "prompt.send", text: "allowed after busy install was rejected" });
 });
 
 test("restart initialization uses copied, up-to-date credentials and forgets removed keys", async (t) => {

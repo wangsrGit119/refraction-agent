@@ -20,6 +20,7 @@ import type {
   WorkspaceInfo,
   WorkspaceResult,
   UiLanguage,
+  UpdateStatus,
 } from "@shared/ipc";
 import { setCurrentLanguage } from "./i18n";
 
@@ -113,6 +114,7 @@ interface Store {
   workspacePreviewOpen: boolean;
   workspacePreviewFile: string | null;
   workspacePreviewWidth: number;
+  updateStatus: UpdateStatus | null;
 
   handleEnvelope: (env: Envelope) => void;
   bootstrap: () => Promise<void>;
@@ -167,6 +169,11 @@ interface Store {
   resetAgentLogo: () => Promise<void>;
   setComposerText: (text: string) => void;
   clearNotice: () => void;
+  setUpdateStatus: (status: UpdateStatus) => void;
+  checkForUpdates: () => Promise<void>;
+  downloadUpdate: () => Promise<void>;
+  installUpdate: () => Promise<void>;
+  openLatestRelease: () => Promise<void>;
 }
 
 let lastSeq = 0;
@@ -225,6 +232,7 @@ export const useStore = create<Store>((set, get) => ({
   workspacePreviewOpen: false,
   workspacePreviewFile: null,
   workspacePreviewWidth: initialWorkspacePreviewWidth(),
+  updateStatus: null,
 
   handleEnvelope: (env) => {
     // The main process numbers events across Worker generations.
@@ -655,6 +663,29 @@ export const useStore = create<Store>((set, get) => ({
   },
   setComposerText: (composerText) => set({ composerText, view: "chat" }),
   clearNotice: () => set({ notice: null }),
+  setUpdateStatus: (updateStatus) => set({ updateStatus }),
+  checkForUpdates: async () => {
+    try {
+      const status = await window.refractionAgent.invoke({ type: "update.check" }) as UpdateStatus | null;
+      if (status) set({ updateStatus: status });
+    } catch (err) { set({ error: cleanIpcError(err) }); }
+  },
+  downloadUpdate: async () => {
+    try {
+      const status = await window.refractionAgent.invoke({ type: "update.download" }) as UpdateStatus | null;
+      if (status) set({ updateStatus: status });
+    } catch (err) { set({ error: cleanIpcError(err) }); }
+  },
+  installUpdate: async () => {
+    try {
+      const status = await window.refractionAgent.invoke({ type: "update.install" }) as UpdateStatus | null;
+      if (status) set({ updateStatus: status });
+    } catch (err) { set({ error: cleanIpcError(err) }); }
+  },
+  openLatestRelease: async () => {
+    try { await window.refractionAgent.invoke({ type: "update.openRelease" }); }
+    catch (err) { set({ error: cleanIpcError(err) }); }
+  },
 }));
 
 function transcriptPatch(state: SessionSnapshot): Pick<Store, "messages" | "tools"> {

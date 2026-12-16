@@ -323,6 +323,11 @@ export class AgentHost {
 
   private async handleCommand(cmd: Command): Promise<unknown> {
     switch (cmd.type) {
+      case "runtime.checkIdle": {
+        const running = this.session && (this.session.isStreaming || this.session.isRetrying || this.session.isCompacting);
+        const backgroundRunning = [...this.suspendedSessions.values()].some(({ session }) => session.isStreaming || session.isRetrying || session.isCompacting);
+        return { idle: !running && !backgroundRunning };
+      }
       case "bootstrap":
         return {
           workspace: this.opts.workspace,

@@ -15,7 +15,7 @@ export default defineConfig({
           worker: resolve("src/worker/index.ts"),
         },
         // pi 是 ESM-only 且体积大，运行时从 node_modules 解析，不打包
-        external: ["@earendil-works/pi-coding-agent"],
+        external: ["@earendil-works/pi-coding-agent", "electron-updater"],
       },
     },
   },

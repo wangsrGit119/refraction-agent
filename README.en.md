@@ -16,6 +16,7 @@ Refraction Agent is a locally running desktop AI workspace for macOS, Windows, a
 - Built-in Skills for interface design, UI guideline reviews, and completion checks. They work offline and can be disabled individually.
 - A Library page for local Markdown organized by work, learning, life, health, finance, and other. The built-in library Skill files content when you ask to save it.
 - Switch the interface between Simplified Chinese and English. Changes apply immediately and are saved locally.
+- Manually check GitHub for new versions in Settings. Windows/Linux can download an update and install it after you choose to restart; unsigned macOS builds open the release page for manual installation.
 - Keep optional project memory in `.refraction-agent/MEMORY.md`; global credentials stay in the app data directory.
 - Review risk-based tool approvals, with default confirmation and full authorization modes.
 - Optional request diagnostics are off by default and omit chat content, API keys, and request headers.
@@ -45,7 +46,7 @@ npm run build
 npm start
 ```
 
-`npm run build` creates the Electron main process, preload script, and renderer. Run `npm run dist:mac`, `npm run dist:win`, or `npm run dist:linux` on the corresponding operating system to build installers. Push a `v*` tag matching the version in `package.json` to run verification, build installers for each platform, and create a GitHub Release. See [CONTRIBUTING.md](CONTRIBUTING.md) for details. Code signing, notarization, and automatic updates are not configured yet.
+`npm run build` creates the Electron main process, preload script, and renderer. Run `npm run dist:mac`, `npm run dist:win`, or `npm run dist:linux` on the corresponding operating system to build installers. Push a `v*` tag matching the version in `package.json` to run verification, build platform installers and update metadata, and create a GitHub Release. Updates are never checked automatically: click “Check for updates” in Settings. Windows/Linux users can then download an update and choose when to restart and install. Unsigned macOS clients open the release page for manual installation. Since `v0.1.6` does not include an updater, upgrading from it to the first updater-enabled version requires a manual download. See [CONTRIBUTING.md](CONTRIBUTING.md) for details. Code signing and macOS notarization are not configured.
 
 ## Model setup
 
@@ -103,7 +104,7 @@ npm run smoke:workspace-preview
 
 ## Privacy and security
 
-Conversation history, workspace memory, model configuration, and logs are stored locally. Model requests are sent to the model provider you configure. Full authorization automatically approves tool calls; enable it only when you understand the workspace and the effect of those tools. Workspace previews are confined to the workspace root. HTML previews use an isolated iframe with network connections disabled.
+Conversation history, workspace memory, model configuration, and logs are stored locally. Model requests are sent to the model provider you configure. GitHub Releases is contacted only when you manually check for updates; downloaded installers contain app files only and do not upload chats, credentials, or workspace contents. Full authorization automatically approves tool calls; enable it only when you understand the workspace and the effect of those tools. Workspace previews are confined to the workspace root. HTML previews use an isolated iframe with network connections disabled.
 
 See [SECURITY.md](SECURITY.md) for vulnerability reporting and [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines. Third-party licenses and acknowledgements are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

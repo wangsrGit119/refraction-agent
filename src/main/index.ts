@@ -4,6 +4,7 @@ import { app, BrowserWindow, Menu, nativeImage } from "electron";
 import { registerIpc } from "./ipc.js";
 import { Store } from "./store.js";
 import { resolveWorkerPath, Supervisor } from "./supervisor.js";
+import { UpdateManager } from "./updater.js";
 import { createWindow } from "./window.js";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -14,6 +15,7 @@ if (app.isPackaged) app.setPath("userData", path.join(app.getPath("appData"), "r
 
 const store = new Store();
 let supervisor: Supervisor | null = null;
+let updateManager: UpdateManager | null = null;
 let win: BrowserWindow | null = null;
 
 if (!app.requestSingleInstanceLock()) {
@@ -68,7 +70,11 @@ if (!app.requestSingleInstanceLock()) {
       win = null;
     });
 
-    registerIpc(store, supervisor, () => win);
+    updateManager = new UpdateManager({ emit: (status) => {
+      if (status.phase === "error") supervisor?.cancelUpdatePreparation();
+      if (win && !win.isDestroyed()) win.webContents.send("refraction-agent:update", status);
+    } });
+    registerIpc(store, supervisor, () => win, updateManager);
   });
 
   app.on("window-all-closed", () => {
@@ -76,6 +82,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on("before-quit", () => {
+    updateManager?.dispose();
     supervisor?.dispose();
   });
 }

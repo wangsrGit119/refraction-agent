@@ -16,6 +16,7 @@ Refraction Agent 是一个本地运行的桌面 AI 工作台，适用于 macOS�
 - 内置 Skills：界面设计、UI 规范检查、完成前验证；支持离线使用，可单独停用。
 - 资料库：按工作、学习、生活、健康、财务和其他分类浏览本地 Markdown；表达保存意图时由内置 Skill 自动归档。
 - 简体中文和 English 界面切换，选择即时生效并保存在本机。
+- 在设置中手动检查 GitHub 上的新版本。Windows/Linux 可下载更新并在你选择重启后安装；未签名的 macOS 版本会打开发布页供手动安装。
 - 可选的项目记忆，保存在 `.refraction-agent/MEMORY.md`；全局凭据保存在应用数据目录。
 - 风险分级的工具操作确认，可切换默认确认与完全授权模式。
 - 请求诊断日志默认关闭，开启后不记录聊天正文、API Key 或请求头。
@@ -45,7 +46,7 @@ npm run build
 npm start
 ```
 
-`npm run build` 生成 Electron 主进程、预加载脚本和渲染界面。可用 `npm run dist:mac`、`npm run dist:win`、`npm run dist:linux` 在对应系统制作安装包。推送与 `package.json` 版本相同的 `v*` tag 后，GitHub Actions 会运行完整检查、构建各平台安装包并创建 GitHub Release。详细流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。目前未配置代码签名、公证或自动更新。
+`npm run build` 生成 Electron 主进程、预加载脚本和渲染界面。可用 `npm run dist:mac`、`npm run dist:win`、`npm run dist:linux` 在对应系统制作安装包。推送与 `package.json` 版本相同的 `v*` tag 后，GitHub Actions 会运行完整检查、构建各平台安装包及更新清单，并创建 GitHub Release。更新不会自动检查：用户在设置中点击“检查更新”后，Windows/Linux 可下载新版本，安装前再由用户确认重启；当前未签名的 macOS 客户端会打开发布页，安装包需要手动安装。由于 `v0.1.6` 尚无更新器，从该版本升级到首个带更新器的版本需要先手动下载安装一次。详细流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。目前未配置代码签名或 macOS 公证。
 
 ## 模型配置
 
@@ -103,7 +104,7 @@ npm run smoke:workspace-preview
 
 ## 隐私与安全
 
-对话历史、工作区记忆、模型配置和日志保存在本机。模型请求会发送到你配置的模型服务提供方。完全授权模式会自动允许工具调用，请只在你了解工作区内容和工具影响时开启。工作区文件预览限制在工作区根目录中；HTML 预览禁用网络连接并使用隔离 iframe。
+对话历史、工作区记忆、模型配置和日志保存在本机。模型请求会发送到你配置的模型服务提供方。只有用户手动检查更新时才会访问 GitHub Releases；安装包下载只包含应用文件，不会上传对话、凭据或工作区内容。完全授权模式会自动允许工具调用，请只在你了解工作区内容和工具影响时开启。工作区文件预览限制在工作区根目录中；HTML 预览禁用网络连接并使用隔离 iframe。
 
 漏洞报告方式见 [SECURITY.md](SECURITY.md)，贡献方式见 [CONTRIBUTING.md](CONTRIBUTING.md)。第三方依赖许可证和致谢见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 

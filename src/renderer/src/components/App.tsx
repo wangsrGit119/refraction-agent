@@ -15,6 +15,7 @@ import { t } from "../i18n";
 export function App() {
   const bootstrap = useStore((s) => s.bootstrap);
   const handleEnvelope = useStore((s) => s.handleEnvelope);
+  const setUpdateStatus = useStore((s) => s.setUpdateStatus);
   const session = useStore((s) => s.session);
   const models = useStore((s) => s.models);
   const error = useStore((s) => s.error);
@@ -28,6 +29,7 @@ export function App() {
   const defaultWorkspace = useStore((s) => s.defaultWorkspace);
   const agentName = useStore((s) => s.agentName);
   const agentLogo = useStore((s) => s.agentLogo);
+  const updateStatus = useStore((s) => s.updateStatus);
   const workspacePreviewOpen = useStore((s) => s.workspacePreviewOpen);
   const navigationBusy = useStore((s) => s.navigationBusy);
   const workspacePreviewWidth = useStore((s) => s.workspacePreviewWidth);
@@ -40,11 +42,15 @@ export function App() {
 
   useEffect(() => {
     const unsub = window.refractionAgent.onEvent(handleEnvelope);
+    const unsubUpdate = window.refractionAgent.onUpdateStatus(setUpdateStatus);
+    void window.refractionAgent.invoke({ type: "update.status" })
+      .then((status) => { if (status) setUpdateStatus(status as import("@shared/ipc").UpdateStatus); })
+      .catch(() => {});
     void bootstrap().catch((reason: unknown) => {
       useStore.setState({ ready: false, error: reason instanceof Error ? reason.message : String(reason) });
     });
-    return () => unsub();
-  }, [handleEnvelope, bootstrap]);
+    return () => { unsub(); unsubUpdate(); };
+  }, [handleEnvelope, bootstrap, setUpdateStatus]);
 
   const hasCredential = models.some((m) => m.available);
 
@@ -61,6 +67,9 @@ export function App() {
           <div className="titlebar-inner">
             <div className="header-location"><Icon name={view === "dashboard" ? "dashboard" : view === "library" ? "library" : view === "skills" ? "skills" : view === "models" ? "models" : view === "logs" ? "logs" : view === "workspace-settings" ? "folder" : view === "appearance-settings" ? "settings" : view === "agent" ? "spark" : "chat"} /><span>{pageTitle}</span></div>
             <div className="spacer" />
+            {(updateStatus?.phase === "available" || updateStatus?.phase === "downloaded" || updateStatus?.phase === "installing") && <button className="update-available-pill" onClick={() => setView("appearance-settings")} title={t("查看应用更新", "View app updates")}>
+              <span className="update-indicator" />{updateStatus.phase === "downloaded" || updateStatus.phase === "installing" ? t("更新已就绪", "Update ready") : t(`新版本 ${updateStatus.availableVersion}`, `Update ${updateStatus.availableVersion}`)}
+            </button>}
             {view === "chat" && <button className={`preview-toggle ${workspacePreviewOpen ? "active" : ""}`} onClick={toggleWorkspacePreview} disabled={navigationBusy} aria-label={workspacePreviewOpen ? t("关闭文件预览") : t("打开工作区文件预览")} title={navigationBusy ? t("正在切换工作区") : t("预览当前工作区文件")}><Icon name="folder" size={15} /><span>{t("文件")}</span></button>}
             <span className="workspace-indicator" title={displayedWorkspace}><Icon name="folder" size={14} />{displayedWorkspace === defaultWorkspace ? t("默认工作区") : displayedWorkspace.split(/[\\/]/).filter(Boolean).at(-1) || t("本地工作区")}</span>
           </div>

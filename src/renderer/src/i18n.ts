@@ -308,6 +308,8 @@ export function t(chinese: string, englishText?: string): string {
   if (retry) return `Request failed. Retrying in ${retry[1]}s (${retry[2]}/${retry[3]})${retry[4] ? `: ${retry[4]}` : ""}`;
   if (chinese === "运行时多次恢复失败，请重新启动应用。") return "The runtime could not recover after several attempts. Restart the app.";
   if (chinese === "运行时已恢复。上次任务已中断，请先检查文件变更。") return "The runtime has recovered. The previous task was interrupted. Check file changes before continuing.";
+  if (chinese === "有对话正在运行，请等待任务完成后再安装更新") return "Wait for running chats to finish before installing the update.";
+  if (chinese === "正在安装应用更新，请稍后再发送消息") return "An app update is being installed. Please wait before sending a message.";
   const runtimeDisconnected = chinese.match(/^agent 运行时已断开（code=(.*?)），正在恢复…$/);
   if (runtimeDisconnected) return `The agent runtime disconnected (code=${runtimeDisconnected[1]}). Recovering…`;
   if (chinese.startsWith("无法恢复刚才的对话：")) return `Unable to restore the previous chat. ${t(chinese.slice("无法恢复刚才的对话：".length))}`;

@@ -30,6 +30,7 @@ export class Supervisor {
   private foregroundSessionId?: string;
   private foregroundSessionPath?: string;
   private foregroundHasMessages = false;
+  private preparingUpdate = false;
 
   constructor(
     private readonly workerPath: string,
@@ -133,6 +134,9 @@ export class Supervisor {
   }
 
   async request(command: Command): Promise<unknown> {
+    if (this.preparingUpdate && (command.type === "prompt.send" || command.type === "prompt.steer")) {
+      throw new Error("正在安装应用更新，请稍后再发送消息");
+    }
     const child = this.child;
     if (!child || this.disposed) throw new Error("agent 运行时未就绪");
     await this.booting;
@@ -182,6 +186,21 @@ export class Supervisor {
 
   setCredentials(apiKeys: Record<string, string>): void {
     this.init.apiKeys = { ...apiKeys };
+  }
+
+  async prepareForUpdate(): Promise<void> {
+    this.preparingUpdate = true;
+    try {
+      const result = await this.request({ type: "runtime.checkIdle" }) as { idle: boolean };
+      if (result.idle !== true) throw new Error("有对话正在运行，请等待任务完成后再安装更新");
+    } catch (error) {
+      this.preparingUpdate = false;
+      throw error;
+    }
+  }
+
+  cancelUpdatePreparation(): void {
+    this.preparingUpdate = false;
   }
 
   dispose(): void {

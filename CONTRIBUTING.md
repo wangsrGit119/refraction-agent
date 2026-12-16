@@ -12,6 +12,8 @@ npm run typecheck
 npm run build
 npm run test:request-debug
 npm run test:composer-prompt
+npm run test:updater
+npm run test:update-metadata
 npm run smoke:skills
 ```
 
@@ -19,7 +21,7 @@ The session-delete and workspace-preview smoke checks use loopback networking or
 
 ### Desktop releases
 
-The `v*` tag workflow verifies the tagged commit, builds macOS DMG/ZIP, Windows NSIS, and Linux AppImage/DEB packages on native runners, then publishes one GitHub Release. The tag must match the version in `package.json`. For version `0.1.0`, push `v0.1.0` after the release commit is on the default branch. Builds are unsigned until signing credentials are configured.
+The `v*` tag workflow verifies the tagged commit, builds macOS DMG/ZIP, Windows NSIS, and Linux AppImage/DEB packages on native runners, collects updater metadata and blockmaps, then publishes one GitHub Release. The macOS ARM64 and x64 metadata is merged into a single architecture-aware `latest-mac.yml`. The tag must match the version in `package.json`. For version `0.1.0`, push `v0.1.0` after the release commit is on the default branch. Builds are unsigned until signing credentials are configured; unsigned macOS clients use manual installation.
 
 Do not include API keys, credentials, conversation histories, workspace contents, or personal logs in issues or pull requests. By contributing, you agree that your changes are distributed under the project's MIT License (see `LICENSE`).
 
@@ -35,6 +37,8 @@ npm run typecheck
 npm run build
 npm run test:request-debug
 npm run test:composer-prompt
+npm run test:updater
+npm run test:update-metadata
 npm run smoke:skills
 ```
 
@@ -42,6 +46,6 @@ npm run smoke:skills
 
 ### 桌面版本发布
 
-推送 `v*` tag 后，Actions 会先检查该提交，再分别在 macOS、Windows 和 Linux runner 上构建 DMG/ZIP、NSIS、AppImage/DEB，最后合并发布到一个 GitHub Release。Tag 必须与 `package.json` 中的版本一致。版本为 `0.1.0` 时，发布提交进入默认分支后推送 `v0.1.0` 即可触发。配置代码签名凭据前，安装包不会签名。
+推送 `v*` tag 后，Actions 会先检查该提交，再分别在 macOS、Windows 和 Linux runner 上构建 DMG/ZIP、NSIS、AppImage/DEB，并收集自动更新清单和 blockmap 后发布到一个 GitHub Release。macOS ARM64 与 x64 的更新清单会合并成同时列出两种架构的 `latest-mac.yml`。Tag 必须与 `package.json` 中的版本一致。版本为 `0.1.0` 时，发布提交进入默认分支后推送 `v0.1.0` 即可触发。配置代码签名凭据前，安装包不会签名；未签名 macOS 客户端使用手动安装。
 
 请勿在 Issue 或 Pull Request 中提交 API Key、凭据、对话历史、工作区文件或个人日志。提交贡献即表示你同意贡献内容按项目 MIT 许可证（见 `LICENSE`）分发。
