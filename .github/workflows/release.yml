@@ -43,7 +43,7 @@ jobs:
         include:
           - platform: macOS
             variant: ARM64
-            os: macos-15
+            os: macos-15-intel
             args: --mac dmg zip --arm64
           - platform: macOS
             variant: x64
