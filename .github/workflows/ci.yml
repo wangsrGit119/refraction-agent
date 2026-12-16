@@ -21,11 +21,13 @@ jobs:
       - run: npm run build
       - run: npm run test:request-debug
       - run: npm run test:composer-prompt
+      - run: npm run test:hardening
       - run: npm run test:updater
       - run: npm run test:update-metadata
       - run: npm run worker:smoke
       - run: npm run smoke:skills
       - run: npm run smoke:session-delete
+      - run: npm run smoke:memory
       # Chromium's own sandbox cannot start inside some virtualized runners; the smoke test only exercises renderer UI.
       - run: xvfb-run -a npm run smoke:workspace-preview
         env:

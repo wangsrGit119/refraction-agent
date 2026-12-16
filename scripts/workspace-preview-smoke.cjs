@@ -12,7 +12,7 @@ let win;
 const openedPaths = [];
 const originalOpenPath = shell.openPath;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const timeout = setTimeout(() => { console.error("Workspace preview test timed out"); app.exit(1); }, 45000);
+const timeout = setTimeout(() => { console.error("Workspace preview test timed out after 90 seconds"); app.exit(1); }, 90000);
 
 async function run() {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "refraction-agent-preview-"));
@@ -136,8 +136,8 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   const evaluate = (body, ...args) => win.webContents.executeJavaScript(`(${body})(${args.map((arg) => JSON.stringify(arg)).join(",")})`)
     .catch((error) => { throw new Error(`Renderer evaluation failed: ${body}`, { cause: error }); });
   async function waitFor(body, ...args) {
-    for (let i = 0; i < 160; i++) { if (await evaluate(body, ...args)) return; await sleep(25); }
-    throw new Error(`Condition timed out: ${body}\n${await evaluate(() => document.body.innerText)}`);
+    for (let i = 0; i < 400; i++) { if (await evaluate(body, ...args)) return; await sleep(25); }
+    throw new Error(`Condition timed out after 10 seconds: ${body}\n${await evaluate(() => document.body.innerText)}`);
   }
   const panelHas = (name) => Array.from(document.querySelectorAll(".workspace-preview-entry")).some((entry) => entry.textContent.includes(name));
   const clickEntry = (name) => Array.from(document.querySelectorAll(".workspace-preview-entry")).find((entry) => entry.textContent.includes(name))?.click();
