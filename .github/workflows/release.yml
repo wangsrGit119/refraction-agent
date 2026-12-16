@@ -107,6 +107,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -119,6 +120,18 @@ jobs:
             artifacts/release-macOS-both/latest-mac-arm64.yml \
             artifacts/release-macOS-both/latest-mac-x64.yml \
             release/latest-mac.yml
+      - name: Validate release assets
+        run: |
+          test "$(grep -c '^  - url:' release/latest-mac.yml)" -eq 2
+          grep -q 'mac-arm64.zip' release/latest-mac.yml
+          grep -q 'mac-x64.zip' release/latest-mac.yml
+          test -n "$(find release -maxdepth 1 -name '*.dmg' -print -quit)"
+          test -n "$(find release -maxdepth 1 -name '*.zip' -print -quit)"
+          test -n "$(find release -maxdepth 1 -name '*.exe' -print -quit)"
+          test -n "$(find release -maxdepth 1 -name '*.AppImage' -print -quit)"
+          test -n "$(find release -maxdepth 1 -name '*.deb' -print -quit)"
+          test -f release/latest.yml
+          test -f release/latest-linux.yml
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
