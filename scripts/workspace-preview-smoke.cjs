@@ -56,7 +56,8 @@ async function run() {
 const eventListeners=new Set();
 contextBridge.exposeInMainWorld('refractionAgent', {
  invoke: command => ipcRenderer.invoke('refraction-agent:cmd', command),
- onEvent: callback => { const listener=(_event,data)=>callback(data); eventListeners.add(listener); ipcRenderer.on('refraction-agent:event',listener); return ()=>{eventListeners.delete(listener);ipcRenderer.removeListener('refraction-agent:event',listener);} }
+ onEvent: callback => { const listener=(_event,data)=>callback(data); eventListeners.add(listener); ipcRenderer.on('refraction-agent:event',listener); return ()=>{eventListeners.delete(listener);ipcRenderer.removeListener('refraction-agent:event',listener);} },
+ onUpdateStatus: callback => { const listener=(_event,data)=>callback(data); ipcRenderer.on('refraction-agent:update',listener); return ()=>ipcRenderer.removeListener('refraction-agent:update',listener); }
 });
 contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for (const listener of eventListeners) listener(null,envelope); } });`);
 
