@@ -22,6 +22,7 @@ const transport = parentPort
     };
 
 let host: AgentHost | null = null;
+let initialization: Promise<void> | null = null;
 let seq = 0;
 
 function fail(message: string): void {
@@ -48,7 +49,8 @@ transport.onMessage(async (msg) => {
         version: msg.version,
         send: transport.post,
       });
-      await host.init();
+      initialization = host.init();
+      await initialization;
       return;
     }
 
@@ -59,6 +61,7 @@ transport.onMessage(async (msg) => {
 
     if (msg.kind === "cmd") {
       if (!host) throw new Error("worker 尚未初始化");
+      await initialization;
       const result = await host.handle(msg.command);
       transport.post({ kind: "reply", id: msg.id, ok: true, data: result });
     }

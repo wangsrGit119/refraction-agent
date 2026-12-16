@@ -23,9 +23,11 @@ jobs:
       - run: npm run build
       - run: npm run test:request-debug
       - run: npm run test:composer-prompt
+      - run: npm run test:hardening
       - run: npm run worker:smoke
       - run: npm run smoke:skills
       - run: npm run smoke:session-delete
+      - run: npm run smoke:memory
       - run: xvfb-run -a npm run smoke:workspace-preview
         env:
           ELECTRON_DISABLE_SANDBOX: "1"

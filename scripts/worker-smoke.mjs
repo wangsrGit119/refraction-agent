@@ -5,7 +5,7 @@
  * 用法：npm run build && npm run worker:smoke
  */
 import { fork } from "node:child_process";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -14,6 +14,7 @@ const agentDir = path.join(root, "pi");
 const workspace = path.join(root, "ws");
 mkdirSync(agentDir, { recursive: true });
 mkdirSync(workspace, { recursive: true });
+writeFileSync(path.join(agentDir, "debug-settings.json"), JSON.stringify({ enabled: true }));
 
 const child = fork(path.resolve("out/main/worker.js"), [], {
   stdio: ["ignore", "inherit", "inherit", "ipc"],
@@ -76,6 +77,10 @@ function waitFor(predicate, timeout = 30000) {
 try {
   console.log("\n== init ==");
   child.send({ kind: "init", agentDir, workspace, apiKeys: {}, version: "smoke-test" });
+  // Real windows can request bootstrap immediately after spawning the worker.
+  // A reply must wait until initialization has loaded preferences and resources.
+  const initialBootstrap = await request({ type: "bootstrap" });
+  check("初始化中的 bootstrap 等待设置和工作区资源就绪", initialBootstrap.requestDebug.enabled === true && existsSync(path.join(workspace, ".refraction-agent", "skills")));
 
   const ready = await waitFor(() => events.find((e) => e.kind === "ready"));
   check("ready 事件到达并返回启动版本", ready.version === "smoke-test", `version=${ready.version}`);

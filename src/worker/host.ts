@@ -32,7 +32,9 @@ import type {
   WorkerOutbound,
 } from "@shared/ipc";
 import { approvalExtension, approvalKey, canReuseApproval, type ApprovalRequest } from "./approval.js";
-import { loadMemoryBlock, memoryTool, type MemoryPaths } from "./memory.js";
+import { presentUserMessage } from "@shared/attachments";
+import { memoryContextExtension, memoryTool, type MemoryPaths } from "./memory.js";
+import { plainMemoryFile, privateDirectory, workspaceResources, workspaceSkillsDirectory, WORKSPACE_AGENT_DIR } from "./workspace-resources.js";
 import { installRequestDebugLogging } from "./request-debug.js";
 import { RequestLogFile } from "./request-log-file.js";
 import {
@@ -55,7 +57,6 @@ export interface HostOptions {
 }
 
 const EMPTY_USAGE: UsageInfo = { input: 0, output: 0, total: 0, cost: 0, contextTokens: null, contextWindow: 0, contextPercent: null };
-const WORKSPACE_AGENT_DIR = ".refraction-agent";
 const SKILL_DIR_NAME = "skills";
 const SKILL_PREFERENCES_FILE = "skill-preferences.json";
 type LoadedSkills = ReturnType<typeof loadSkillsFromDir>;
@@ -203,7 +204,7 @@ export class AgentHost {
     sessionId = "",
     allowed = this.sessionAllowed,
   ): Promise<AgentSessionServices> {
-    const memoryBlock = await loadMemoryBlock(memory);
+    await workspaceResources(workspace, false);
     return createAgentSessionServices({
       cwd: workspace,
       agentDir: this.opts.agentDir,
@@ -214,14 +215,14 @@ export class AgentHost {
       }),
       resourceLoaderOptions: {
         noSkills: true,
-        additionalSkillPaths: [path.join(workspace, WORKSPACE_AGENT_DIR, "skills")],
         skillsOverride: (result) => {
+          const local = loadSkillsFromDir({ dir: workspaceSkillsDirectory(workspace), source: "project" });
           const global = this.loadGlobalSkillCatalog();
-          const workspaceNames = new Set(result.skills.map((skill) => skill.name));
+          const workspaceNames = new Set(local.skills.map((skill) => skill.name));
           return {
-            skills: [...result.skills, ...global.skills.filter((skill) =>
+            skills: [...local.skills, ...global.skills.filter((skill) =>
               !workspaceNames.has(skill.name) && (this.enabledGlobalSkills === null || this.enabledGlobalSkills.has(skill.name)))],
-            diagnostics: [...result.diagnostics, ...global.diagnostics],
+            diagnostics: [...result.diagnostics, ...local.diagnostics, ...global.diagnostics],
           };
         },
         appendSystemPrompt: [
@@ -229,9 +230,11 @@ export class AgentHost {
           ...(process.platform === "win32" ? [
             "Windows command execution uses PowerShell. Run commands with the PowerShell tool and PowerShell syntax. Treat the current working directory as the active workspace. For archive extraction, create a folder inside the active workspace using the archive name, then use Expand-Archive with that folder as DestinationPath. Keep extracted files and other generated outputs inside the active workspace unless the user explicitly chooses another location.",
           ] : []),
-          ...(memoryBlock ? [memoryBlock] : []),
         ],
         extensionFactories: [
+          memoryContextExtension(memory, workspace, (error) => this.push({
+            kind: "error", code: "E_CONFIG", message: error instanceof Error ? error.message : String(error), retryable: false,
+          }, sessionId)),
           approvalExtension(
             (req) => this.askApproval(req, sessionId),
             workspace,
@@ -373,6 +376,20 @@ export class AgentHost {
       case "session.list":
         return this.listSessions();
 
+      case "attachment.resolve": {
+        const state = this.snapshot();
+        if (state.sessionId !== cmd.sessionId) throw new Error("当前对话已切换，请回到原对话打开附件");
+        if (cmd.pickedPath) return { path: cmd.pickedPath };
+        const matches = state.messages.filter((message) => message.role === "user" && Number(message.timestamp) === cmd.timestamp);
+        if (matches.length !== 1) throw new Error("这个文件不是当前对话中可打开的附件");
+        const content = matches[0].content;
+        const text = typeof content === "string" ? content : Array.isArray(content)
+          ? content.filter((block) => block?.type === "text").map((block) => block.text ?? "").join("") : "";
+        const path = presentUserMessage(text).attachments[cmd.index]?.path;
+        if (!path) throw new Error("这个文件不是当前对话中可打开的附件");
+        return { path };
+      }
+
       case "session.create":
         if (cmd.workspace) await this.switchWorkspace(cmd.workspace, false);
         await this.openSession(undefined);
@@ -437,6 +454,8 @@ export class AgentHost {
 
       case "prompt.send": {
         const session = this.requireSession();
+        await workspaceResources(this.opts.workspace, false);
+        workspaceSkillsDirectory(this.opts.workspace);
         // 不能 await：prompt 要等整轮跑完才 resolve，会把 IPC 卡住
         void session
           .prompt(cmd.text, { streamingBehavior: "followUp", ...(cmd.images?.length ? { images: cmd.images } : {}) })
@@ -446,6 +465,8 @@ export class AgentHost {
 
       case "prompt.steer": {
         const session = this.requireSession();
+        await workspaceResources(this.opts.workspace, false);
+        workspaceSkillsDirectory(this.opts.workspace);
         return { result: await session.steer(cmd.text) };
       }
 
@@ -620,6 +641,8 @@ export class AgentHost {
     const sessionManager = sessionPath
       ? SessionManager.open(sessionPath)
       : SessionManager.create(this.opts.workspace, sessionsDir);
+    const workspace = sessionManager.getCwd();
+    const workspaceMemory = await this.prepareWorkspaceResources(workspace);
     const key = sessionManager.getSessionFile() ?? sessionManager.getSessionId();
 
     if (this.currentSessionKey === key && this.session) {
@@ -634,7 +657,7 @@ export class AgentHost {
       this.session = suspended.session;
       this.services = suspended.services;
       this.opts.workspace = suspended.workspace;
-      this.memory = suspended.memory;
+      this.memory = { ...suspended.memory, workspaceFile: workspaceMemory };
       this.sessionAllowed = suspended.allowed;
       this.history = suspended.history;
       this.unsub = suspended.unsub;
@@ -647,8 +670,7 @@ export class AgentHost {
 
     const available = await this.availableModelObjects();
     this.sessionAllowed = new Set();
-    const workspace = sessionManager.getCwd();
-    const memory = { ...this.memory, workspaceFile: await this.prepareWorkspaceResources(workspace) };
+    const memory = { ...this.memory, workspaceFile: workspaceMemory };
     const services = this.modelRuntime
       ? await this.createServices(this.modelRuntime, workspace, memory, sessionManager.getSessionId(), this.sessionAllowed)
       : undefined;
@@ -665,17 +687,15 @@ export class AgentHost {
       return;
     }
 
-    let scopedSession: AgentSession | undefined;
     const { session } = await createAgentSessionFromServices({
       services,
       sessionManager,
       tools: process.platform === "win32"
-        ? ["read", "powershell", "edit", "write"]
-        : ["read", "bash", "edit", "write"],
-      customTools: [memoryTool(this.memory, () => void this.reloadMemory(scopedSession))],
+        ? ["read", "powershell", "edit", "write", "memory"]
+        : ["read", "bash", "edit", "write", "memory"],
+      customTools: [memoryTool(this.memory)],
     });
 
-    scopedSession = session;
     await session.bindExtensions({});
     this.session = session;
     const sessionWorkspace = workspace;
@@ -708,24 +728,30 @@ export class AgentHost {
   private async switchWorkspace(dir: string, open = true): Promise<void> {
     const target = path.resolve(dir);
     if (target === this.opts.workspace) return;
-    this.suspendCurrentSession();
+    const preserveBlankConversation = open && this.snapshot().messages.length === 0;
     const info = await fs.stat(target);
     if (!info.isDirectory()) throw new Error("工作区必须是文件夹");
-    const memory = { ...this.memory, workspaceFile: await this.prepareWorkspaceResources(target) };
+    const memoryFile = await this.prepareWorkspaceResources(target);
+    this.suspendCurrentSession();
+    const memory = { ...this.memory, workspaceFile: memoryFile };
     this.opts.workspace = target;
     this.memory = memory;
     this.services = undefined;
     if (open) {
-      const recent = (await this.listSessions()).find((item) => path.resolve(item.cwd) === target);
-      await this.openSession(recent?.path);
+      if (preserveBlankConversation) {
+        // Keep the user's new-chat intent when they change its workspace.
+        await this.openSession(undefined);
+      } else {
+        const recent = (await this.listSessions()).find((item) => path.resolve(item.cwd) === target);
+        await this.openSession(recent?.path);
+      }
     }
   }
 
   /** Create workspace-local resources and migrate older app-data memory once. */
   private async prepareWorkspaceResources(workspace: string): Promise<string> {
-    const memoryDir = path.join(workspace, WORKSPACE_AGENT_DIR);
-    const memoryFile = path.join(memoryDir, "MEMORY.md");
-    await fs.mkdir(path.join(memoryDir, "skills"), { recursive: true });
+    const { memoryFile } = await workspaceResources(workspace);
+    workspaceSkillsDirectory(workspace);
 
     const legacyFile = path.join(this.opts.agentDir, "..", "memory", hashDir(workspace), "MEMORY.md");
     try {
@@ -733,6 +759,9 @@ export class AgentHost {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       try {
+        await privateDirectory(path.resolve(this.opts.agentDir, ".."), ["memory", hashDir(workspace)], false);
+        await plainMemoryFile(legacyFile);
+        await workspaceResources(workspace, false);
         await fs.copyFile(legacyFile, memoryFile, fsConstants.COPYFILE_EXCL);
       } catch (copyError) {
         if ((copyError as NodeJS.ErrnoException).code !== "ENOENT" && (copyError as NodeJS.ErrnoException).code !== "EEXIST") throw copyError;
@@ -863,21 +892,8 @@ export class AgentHost {
   }
 
   private assertSkillsEditable(): void {
-    if (this.session?.isStreaming || this.session?.isCompacting || [...this.suspendedSessions.values()].some(({ session }) => session.isStreaming || session.isCompacting)) {
+    if ((this.session && !this.session.isIdle) || [...this.suspendedSessions.values()].some(({ session }) => !session.isIdle)) {
       throw new Error("请等待所有会话任务结束或停止后，再更改 Skills");
-    }
-  }
-
-  /** 记忆写入后重建 services，让新的记忆块进入 system prompt */
-  private async reloadMemory(session = this.session): Promise<void> {
-    if (!session) return;
-    try {
-      await session.reload();
-      const context = [...this.suspendedSessions.values()].find((item) => item.session === session);
-      const workspace = context?.workspace ?? this.opts.workspace;
-      this.push({ kind: "session_state", state: this.snapshot(session, workspace) }, session.sessionId);
-    } catch {
-      /* reload 失败不影响主流程，下次新建会话时生效 */
     }
   }
 

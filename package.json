@@ -1,6 +1,6 @@
 {
   "name": "refraction-agent",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
   "description": "Customizable personal desktop AI agent",
@@ -97,9 +97,11 @@
     "worker:smoke": "node scripts/worker-smoke.mjs",
     "test:request-debug": "node --experimental-strip-types --test scripts/request-debug.test.mjs",
     "test:composer-prompt": "node --experimental-strip-types --test scripts/composer-prompt.test.mjs",
+    "test:hardening": "node --test scripts/attachment-open.test.mjs scripts/credentials.test.mjs scripts/memory.test.mjs scripts/renderer-recovery.test.mjs scripts/supervisor.test.mjs",
     "smoke:workspace-preview": "node scripts/run-workspace-preview-smoke.cjs",
     "smoke:request-debug": "node scripts/request-debug-smoke.mjs",
     "smoke:session-delete": "node scripts/session-delete-smoke.mjs",
+    "smoke:memory": "node scripts/memory-smoke.mjs",
     "smoke:skills": "node scripts/skills-smoke.mjs",
     "mock-llm": "node scripts/mock-llm.mjs"
   },

@@ -306,6 +306,12 @@ export function t(chinese: string, englishText?: string): string {
   if (english[chinese] !== undefined) return english[chinese];
   const retry = chinese.match(/^请求失败，(\d+)s 后重试（(\d+)\/(\d+)）(?:：([\s\S]+))?$/);
   if (retry) return `Request failed. Retrying in ${retry[1]}s (${retry[2]}/${retry[3]})${retry[4] ? `: ${retry[4]}` : ""}`;
+  if (chinese === "运行时多次恢复失败，请重新启动应用。") return "The runtime could not recover after several attempts. Restart the app.";
+  if (chinese === "运行时已恢复。上次任务已中断，请先检查文件变更。") return "The runtime has recovered. The previous task was interrupted. Check file changes before continuing.";
+  const runtimeDisconnected = chinese.match(/^agent 运行时已断开（code=(.*?)），正在恢复…$/);
+  if (runtimeDisconnected) return `The agent runtime disconnected (code=${runtimeDisconnected[1]}). Recovering…`;
+  if (chinese.startsWith("无法恢复刚才的对话：")) return `Unable to restore the previous chat. ${t(chinese.slice("无法恢复刚才的对话：".length))}`;
+  if (chinese.startsWith("agent 运行时初始化失败：")) return `The agent runtime could not initialize. ${t(chinese.slice("agent 运行时初始化失败：".length))}`;
   const oversizedImage = chinese.match(/^(.+) 超过 8 MB，暂不支持作为图片添加$/);
   if (oversizedImage) return `${oversizedImage[1]} exceeds 8 MB and cannot be attached as an image.`;
   const skillCollision = chinese.match(/^已导入的 Skill“(.+)”与内置 Skill 同名，当前使用已导入版本。$/);

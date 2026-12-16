@@ -160,6 +160,7 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
   const attachmentNames = message.attachments ?? [];
   const skillNames = message.skills ?? [];
   const openWorkspaceFile = useStore((s) => s.openWorkspaceFile);
+  const openAttachment = useStore((s) => s.openAttachment);
   const failed = !isUser && (message.stopReason === "error" || message.stopReason === "aborted");
 
   // 出错时 pi 发的是一条 content 为空的 assistant 消息。
@@ -189,10 +190,12 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
             {text && <p className="plain">{text}</p>}
             {attachmentNames.length > 0 && (
               <div className="msg-attachments">
-                {attachmentNames.map((name, index) => (
-                  <span className="msg-attachment" key={`${name}-${index}`} title={name}>
-                    <Icon name="file" size={12} /><span>{name}</span>
-                  </span>
+                {attachmentNames.map((attachment, index) => (
+                  <button type="button" className="msg-attachment msg-attachment-open" key={`${attachment.name}-${index}`}
+                    title={t(`使用系统应用打开 ${attachment.name}`, `Open ${attachment.name} with the default application`)}
+                    onClick={() => void openAttachment(message, index)}>
+                    <Icon name="file" size={12} /><span>{attachment.name}</span>
+                  </button>
                 ))}
               </div>
             )}

@@ -40,7 +40,9 @@ export function App() {
 
   useEffect(() => {
     const unsub = window.refractionAgent.onEvent(handleEnvelope);
-    void bootstrap();
+    void bootstrap().catch((reason: unknown) => {
+      useStore.setState({ ready: false, error: reason instanceof Error ? reason.message : String(reason) });
+    });
     return () => unsub();
   }, [handleEnvelope, bootstrap]);
 

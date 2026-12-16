@@ -2,24 +2,32 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { app, BrowserWindow } = require("electron");
+const { app, BrowserWindow, shell } = require("electron");
 const { build } = require("esbuild");
 
 // Exercise the production renderer and real file IPC against temporary workspaces.
 // No user conversations, settings, credentials or Downloads files are accessed.
 let root;
 let win;
+const openedPaths = [];
+const originalOpenPath = shell.openPath;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const timeout = setTimeout(() => { console.error("Workspace preview test timed out"); app.exit(1); }, 45000);
 
 async function run() {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "refraction-agent-preview-"));
   const profile = path.join(root, "profile");
-  await fs.mkdir(path.join(profile, "Shared Dictionary", "cache"), { recursive: true });
+  await fs.mkdir(profile);
   app.setPath("userData", profile);
+  const documents = path.join(root, "Documents");
+  await fs.mkdir(documents);
+  app.setPath("documents", documents);
+  // Exercise real path validation without launching user applications on CI.
+  shell.openPath = async (file) => { openedPaths.push(file); return ""; };
   const downloads = path.join(root, "Downloads");
   const other = path.join(root, "other-workspace");
   await fs.mkdir(path.join(downloads, "子目录"), { recursive: true });
+  const downloadsReal = await fs.realpath(downloads);
   await fs.mkdir(other);
   await fs.writeFile(path.join(downloads, "下载说明.md"), "本地预览测试");
   await fs.writeFile(path.join(downloads, "自适应页面.html"), `<!doctype html><html><head><style>html,body{width:1600px;height:1500px}.fixed-content{width:1400px;height:1200px}</style></head><body><main class="fixed-content">宽高自适应测试</main><button id="interactive">运行脚本</button><form id="offline-form"><button type="submit">提交本地表单</button></form><script>
@@ -40,6 +48,9 @@ async function run() {
   await build({ entryPoints: [path.join(sourceRoot, "src/main/store.ts")], outfile: storeBundle,
     bundle: true, platform: "node", format: "cjs", external: ["electron"],
     alias: { "@shared": path.join(sourceRoot, "src/shared") }, logLevel: "silent" });
+  const attachmentBundle = path.join(root, "attachments.cjs");
+  await build({ entryPoints: [path.join(sourceRoot, "src/shared/attachments.ts")], outfile: attachmentBundle,
+    bundle: true, platform: "node", format: "cjs", logLevel: "silent" });
   const preload = path.join(root, "preload.cjs");
   await fs.writeFile(preload, `const {contextBridge,ipcRenderer}=require('electron');
 const eventListeners=new Set();
@@ -51,6 +62,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
 
   await app.whenReady();
   const { Store } = require(storeBundle);
+  const { buildPromptWithAttachments, presentUserMessage } = require(attachmentBundle);
   let preferences = new Store();
   await preferences.load();
   win = new BrowserWindow({ width: 1280, height: 840, show: false,
@@ -66,6 +78,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   const deletedSessions = [];
   let slowLists = false;
   const requests = [];
+  let activeSession = null;
   const snapshot = (dir, history = true) => ({ workspace: dir, sessionId: dir, sessionPath: `${dir}/session.jsonl`,
     title: dir === downloads ? "下载目录对话" : "其他对话", messages: history && dir === downloads ? messages : [],
     thinkingLevel: "off", availableThinkingLevels: ["off"], isStreaming: false, usage });
@@ -76,13 +89,24 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
     getCredentials: () => ({}), rememberWorkspaces: () => {},
     setWorkspace: (dir) => { store.workspace = dir; } };
   const supervisor = { setWorkspace: () => {}, request: async (command) => {
-    if (command.type === "session.create") return { ...snapshot(command.workspace, false), sessionId: "dashboard-generation", sessionPath: path.join(command.workspace, "dashboard-generation.jsonl") };
+    if (command.type === "session.create") {
+      activeSession = { ...snapshot(command.workspace, false), sessionId: "dashboard-generation", sessionPath: path.join(command.workspace, "dashboard-generation.jsonl"), messages: [] };
+      return activeSession;
+    }
     if (command.type === "bootstrap") return { workspace: downloads, state: snapshot(downloads, false), sessions: [], models: [{ provider: "mock", id: "mock-1", name: "Mock", contextWindow: 300000, reasoning: false, available: true }], providers: [], credentials: ["mock"], permissionMode: "default" };
+    if (command.type === "attachment.resolve") {
+      if (!activeSession || activeSession.sessionId !== command.sessionId) throw new Error("当前对话已切换");
+      const match = activeSession.messages.find((message) => message.role === "user" && message.timestamp === command.timestamp);
+      const reference = match && presentUserMessage(match.content.map((block) => block.text ?? "").join("" )).attachments[command.index];
+      if (!reference?.path) throw new Error("不是当前对话中的附件");
+      return { path: reference.path };
+    }
     if (command.type === "session.list") return [];
     if (command.type === "skill.available") return [];
     if (command.type === "skill.list") return { skills: [], diagnostics: [] };
     if (command.type === "workspace.switch") {
       const state = snapshot(command.path);
+      activeSession = state;
       // The real worker flushes session_state before its command reply. Make that
       // ordering deterministic, keeping the main-process workspace old until ack.
       win.webContents.send("refraction-agent:event", { seq: ++seq, sessionId: state.sessionId, ts: Date.now(), event: { kind: "session_state", state } });
@@ -221,6 +245,15 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   assert.equal(await assertToolUnderAssistant(), true, "Write card must keep its position after the assistant reply is settled");
   assert.match(await evaluate(() => document.querySelector(".chat-file-changes")?.textContent.replace(/\s+/g, " ").trim()), /snake\.html.*写入 · 3 行/);
   await emitAgent(9, { type: "agent_settled", aborted: false });
+  const attachmentTimestamp = Date.now();
+  const attachmentPrompt = buildPromptWithAttachments("查看这个文件", [{ name: "下载说明.md", path: path.join(downloadsReal, "下载说明.md") }]).text;
+  activeSession.messages.push({ role: "user", timestamp: attachmentTimestamp, content: [{ type: "text", text: attachmentPrompt }] });
+  await emitAgent(10, { type: "message_end", message: { id: "sent-file-reference", role: "user", timestamp: attachmentTimestamp, content: [{ type: "text", text: attachmentPrompt }] } });
+  await waitFor(() => document.querySelector(".msg-attachment-open")?.textContent.includes("下载说明.md"));
+  openedPaths.length = 0;
+  await evaluate(() => document.querySelector(".msg-attachment-open").click());
+  for (let i = 0; i < 160 && !openedPaths.includes(path.join(downloadsReal, "下载说明.md")); i++) await sleep(25);
+  assert.ok(openedPaths.includes(path.join(downloadsReal, "下载说明.md")), "A sent attachment in a user message must open through the system application");
   await evaluate(clickEntry, "子目录");
   await waitFor(panelHas, "子目录文件.txt");
   await switchTo(other, "其他工作区.txt");
@@ -284,10 +317,18 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   await evaluate(() => document.querySelector(".preview-toggle").click());
   await waitFor(() => !document.querySelector(".workspace-preview"));
   await evaluate(() => Array.from(document.querySelectorAll(".markdown a")).find((link) => link.textContent === "下载说明").click());
-  await waitFor(() => document.querySelector(".workspace-preview-file-title")?.textContent.includes("下载说明.md"));
-  await waitFor(() => !document.querySelector(".workspace-preview-content")?.textContent.includes("正在读取"));
-  await assertVisible();
-  await evaluate(() => document.querySelector(".preview-toggle").click());
+  for (let i = 0; i < 160 && !openedPaths.includes(path.join(downloadsReal, "下载说明.md")); i++) await sleep(25);
+  assert.ok(openedPaths.includes(path.join(downloadsReal, "下载说明.md")), `Answer file links must open the validated file in the system application: opened=${JSON.stringify(openedPaths)}`);
+  assert.equal(await evaluate(() => document.querySelector(".workspace-preview") === null), true, "Opening a file with the system application must preserve the preview panel state");
+  const outsideFile = path.join(root, "outside.txt");
+  await fs.writeFile(outsideFile, "Keep this outside the workspace");
+  const openedBeforeRejected = openedPaths.length;
+  const outsideOpenError = await evaluate(async (file) => {
+    try { await window.refractionAgent.invoke({ type: "workspace.file.open", path: file }); return ""; }
+    catch (error) { return error.message; }
+  }, outsideFile);
+  assert.match(outsideOpenError, /只能预览当前工作区内的文件/);
+  assert.equal(openedPaths.length, openedBeforeRejected, "Rejected outside-workspace links must never reach shell.openPath");
   await evaluate(() => document.querySelector(".preview-toggle").click());
   await waitFor(panelHas, "下载说明.md");
 
@@ -355,7 +396,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   assert.ok(dashboardBounds.frameWidth >= dashboardBounds.pageWidth - 28, "Dashboard HTML should fill the available width");
   assert.ok(dashboardBounds.frameHeight >= dashboardBounds.pageHeight - 60, "Dashboard HTML should occupy the content area below the compact toolbar");
   const deletableSession = { path: path.join(downloads, "deletable-session.jsonl"), cwd: downloads, title: "右键删除测试对话", updatedAt: Date.now(), messageCount: 2, isStreaming: false };
-  seq = Math.max(seq, 10);
+  seq = Math.max(seq, 11);
   await evaluate((sessions, seq) => window.refractionAgentTest.emit({ seq, ts: Date.now(), event: { kind: "sessions_changed", sessions } }), [deletableSession], seq + 1);
   await waitFor(() => Array.from(document.querySelectorAll(".session-item .session-title")).some((item) => item.textContent.includes("右键删除测试对话")));
   await evaluate(() => {
@@ -382,6 +423,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
 
 run().then(() => app.exit(0)).catch((error) => { console.error(error); app.exit(1); }).finally(async () => {
   clearTimeout(timeout);
+  shell.openPath = originalOpenPath;
   if (win && !win.isDestroyed()) win.destroy();
   if (root) await fs.rm(root, { recursive: true, force: true });
 });

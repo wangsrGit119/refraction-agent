@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { app, safeStorage } from "electron";
 import { DEFAULT_AGENT_NAME } from "@shared/ipc";
 
@@ -25,6 +26,7 @@ export class Store {
 
   config: Persisted = {};
   private credentials: Record<string, string> = {};
+  private credentialQueue: Promise<void> = Promise.resolve();
 
   async load(): Promise<void> {
     try {
@@ -150,18 +152,27 @@ export class Store {
   }
 
   async setCredential(provider: string, key: string): Promise<void> {
-    this.credentials[provider] = key;
-    await this.persistCredentials();
+    return this.updateCredentials((credentials) => { credentials[provider] = key; });
   }
 
   async deleteCredential(provider: string): Promise<void> {
-    if (!(provider in this.credentials)) return;
-    delete this.credentials[provider];
-    await this.persistCredentials();
+    return this.updateCredentials((credentials) => { delete credentials[provider]; });
   }
 
-  private async persistCredentials(): Promise<void> {
-    const text = JSON.stringify(this.credentials);
+  private updateCredentials(update: (credentials: Record<string, string>) => void): Promise<void> {
+    const operation = this.credentialQueue.then(async () => {
+      const credentials = { ...this.credentials };
+      update(credentials);
+      await this.persistCredentials(credentials);
+      // A failed encryption or disk write must leave the live keyring unchanged.
+      this.credentials = credentials;
+    });
+    this.credentialQueue = operation.catch(() => {});
+    return operation;
+  }
+
+  private async persistCredentials(credentials: Record<string, string>): Promise<void> {
+    const text = JSON.stringify(credentials);
     const encrypted = await safeStorage.isAsyncEncryptionAvailable();
     const buf = encrypted
       ? await safeStorage.encryptStringAsync(text)
@@ -170,7 +181,13 @@ export class Store {
       console.warn("[agent] safeStorage 不可用，凭据以明文保存");
     }
     fs.mkdirSync(path.dirname(this.credPath), { recursive: true });
-    fs.writeFileSync(this.credPath, buf, { mode: 0o600 });
+    const temporary = `${this.credPath}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temporary, buf, { mode: 0o600, flag: "wx" });
+      fs.renameSync(temporary, this.credPath);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
   }
 
   private saveConfig(): void {

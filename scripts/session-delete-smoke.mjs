@@ -127,12 +127,25 @@ try {
 
   const otherWorkspace = path.join(root, "other-workspace");
   await mkdir(otherWorkspace);
+  const otherDraft = await request({ type: "session.create", workspace: otherWorkspace });
+  assert.equal(otherDraft.workspace, otherWorkspace);
+  assert.equal(otherDraft.messages.length, 0);
+  const otherState = await prompt();
+  assert.equal(otherState.workspace, otherWorkspace);
+
+  const blankDefault = await request({ type: "session.create", workspace });
+  assert.equal(blankDefault.workspace, workspace);
+  assert.equal(blankDefault.messages.length, 0);
   const switched = await request({ type: "workspace.switch", path: otherWorkspace });
   assert.equal(switched.workspace, otherWorkspace);
   assert.equal(switched.isStreaming, false);
+  assert.equal(switched.messages.length, 0, "Switching workspace from a new chat must preserve the blank conversation");
+  assert.notEqual(switched.sessionPath, otherState.sessionPath, "Switching workspace must not silently reopen an existing conversation");
+  assert.ok((await request({ type: "session.list" })).some((item) => item.path === otherState.sessionPath), "Existing conversations remain available in the workspace list");
   await access(path.join(otherWorkspace, ".refraction-agent"));
-  const otherState = await prompt();
-  assert.equal(otherState.workspace, otherWorkspace);
+  const restoredOther = await request({ type: "session.open", path: otherState.sessionPath });
+  assert.equal(restoredOther.workspace, otherWorkspace);
+  assert.ok(restoredOther.messages.length >= 2, "An existing conversation remains explicitly reopenable");
   const inOther = (await request({ type: "session.list" })).find((item) => item.path === otherState.sessionPath);
   assert.equal(inOther.cwd, otherWorkspace);
   assert.ok((await request({ type: "session.list" })).some((item) => item.path === third.sessionPath && item.cwd === workspace));

@@ -30,6 +30,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // Internal command sent by main after the user picks a local skill directory.
   z.object({ type: z.literal("skill.importFromPath"), path: z.string().min(1) }),
   z.object({ type: z.literal("attachment.pick") }),
+  z.object({ type: z.literal("attachment.open"), sessionId: z.string().min(1), timestamp: z.number().finite(), index: z.number().int().min(0).max(7), pickedPath: z.string().min(1).optional() }),
   z.object({ type: z.literal("agent.name.set"), name: z.string().trim().min(1).max(32) }),
   z.object({ type: z.literal("agent.logo.pick") }),
   z.object({ type: z.literal("agent.logo.reset") }),
@@ -54,6 +55,8 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("dashboard.data.set"), workspace: z.string().min(1), key: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/), value: z.unknown() }),
   z.object({ type: z.literal("dashboard.data.delete"), workspace: z.string().min(1), key: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/) }),
   z.object({ type: z.literal("session.list") }),
+  // Internal request used by main to resolve a sent file against the current user message.
+  z.object({ type: z.literal("attachment.resolve"), sessionId: z.string().min(1), timestamp: z.number().finite(), index: z.number().int().min(0).max(7), pickedPath: z.string().min(1).optional() }),
   z.object({ type: z.literal("session.create"), workspace: z.string().min(1).optional() }),
   z.object({ type: z.literal("session.open"), path: z.string() }),
   z.object({ type: z.literal("session.delete"), path: z.string() }),
@@ -183,6 +186,11 @@ export interface PickedAttachment {
   path: string;
   text?: string;
   image?: { type: "image"; data: string; mimeType: string };
+}
+
+export interface AttachmentReference {
+  name: string;
+  path: string;
 }
 
 export interface SessionSnapshot extends SessionState {

@@ -12,6 +12,7 @@ export function registerIpc(
   getWindow: () => BrowserWindow | null,
 ): void {
   let dashboardDataQueue: Promise<void> = Promise.resolve();
+  const pickedAttachments = new Set<string>();
   ipcMain.handle("refraction-agent:cmd", async (_event, raw: unknown) => {
     const parsed = CommandSchema.safeParse(raw);
     if (!parsed.success) throw new Error("非法命令");
@@ -52,7 +53,8 @@ export function registerIpc(
         if (selected.canceled) return [];
         const attachments = [];
         let imageBytes = 0;
-        for (const file of selected.filePaths.slice(0, 8)) {
+        for (const selectedFile of selected.filePaths.slice(0, 8)) {
+          const file = await fs.realpath(selectedFile);
           const stat = await fs.stat(file);
           if (!stat.isFile()) continue;
           const name = path.basename(file);
@@ -72,8 +74,41 @@ export function registerIpc(
             else attachments.push({ name, path: file });
           } else attachments.push({ name, path: file });
         }
+        for (const attachment of attachments) pickedAttachments.add(attachment.path);
         return attachments;
       }
+      case "attachment.open": {
+        if (cmd.pickedPath && !pickedAttachments.has(cmd.pickedPath)) {
+          throw new Error(store.language === "en" ? "This file is not an attachment in the current chat." : "这个文件不是当前对话中可打开的附件。");
+        }
+        const resolved = await supervisor.request({ type: "attachment.resolve", sessionId: cmd.sessionId, timestamp: cmd.timestamp, index: cmd.index, ...(cmd.pickedPath ? { pickedPath: cmd.pickedPath } : {}) });
+        const reference = typeof (resolved as { path?: unknown })?.path === "string" ? (resolved as { path: string }).path : undefined;
+        if (!reference || !path.isAbsolute(reference)) {
+          throw new Error(store.language === "en" ? "This file is not an attachment in the current chat." : "这个文件不是当前对话中可打开的附件。");
+        }
+        let target: string;
+        try {
+          target = await fs.realpath(reference);
+          // The picker stores canonical paths. Reject links introduced after a file was sent.
+          const normalized = process.platform === "darwin" ? reference.replace(/^\/(tmp|var)(\/|$)/, "/private/$1$2") : reference;
+          if (path.resolve(normalized) !== target) {
+            throw new Error(store.language === "en" ? "The attachment path now points to a different location. Add the file again." : "附件路径已指向其他位置，请重新添加文件。");
+          }
+          if (!(await fs.stat(target)).isFile()) {
+            throw new Error(store.language === "en" ? "The attachment path is no longer a file." : "附件路径已经不是文件。");
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            throw new Error(store.language === "en" ? "The attachment was moved or deleted." : "找不到这个附件，可能已移动或删除。");
+          }
+          throw error;
+        }
+        const error = await shell.openPath(target);
+        if (error) throw new Error(error);
+        return { ok: true };
+      }
+      case "attachment.resolve":
+        throw new Error("只能由应用内部解析附件");
       case "bootstrap": {
         const data = (await supervisor.request(cmd)) as Record<string, unknown>;
         return {
@@ -153,18 +188,22 @@ export function registerIpc(
 
       case "credential.set": {
         await store.setCredential(cmd.provider, cmd.key);
+        supervisor.setCredentials(store.getCredentials());
         return supervisor.request(cmd);
       }
 
       case "provider.save": {
         // Key 留在主进程加密存储里，models.json 不写明文
-        if (cmd.apiKey?.trim()) await store.setCredential(cmd.id, cmd.apiKey.trim());
-        return supervisor.request(cmd);
+        const apiKey = cmd.apiKey?.trim() || undefined;
+        if (apiKey) await store.setCredential(cmd.id, apiKey);
+        supervisor.setCredentials(store.getCredentials());
+        return supervisor.request({ ...cmd, apiKey });
       }
 
       case "provider.remove": {
         const result = await supervisor.request(cmd);
         await store.deleteCredential(cmd.id);
+        supervisor.setCredentials(store.getCredentials());
         return result;
       }
 

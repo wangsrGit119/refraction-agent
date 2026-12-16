@@ -15,6 +15,7 @@ import type {
   SkillInfo,
   SkillListResult,
   PickedAttachment,
+  AttachmentReference,
   ThinkingLevel,
   WorkspaceInfo,
   WorkspaceResult,
@@ -40,8 +41,8 @@ export interface ChatMessage {
   stopReason?: string;
   /** 本地先回显的用户消息，等 pi 回放同一条时替换掉，避免重复 */
   local?: boolean;
-  /** File names shown as attachment chips without rendering their contents. */
-  attachments?: string[];
+  /** File references shown as attachment chips without rendering their contents. */
+  attachments?: AttachmentReference[];
   /** Selected Pi Skills shown by name without rendering their instructions. */
   skills?: string[];
 }
@@ -135,6 +136,7 @@ interface Store {
   setLanguage: (language: UiLanguage) => Promise<void>;
   openWorkspaceFolder: (path: string) => Promise<void>;
   openWorkspaceFile: (path: string) => Promise<void>;
+  openAttachment: (message: ChatMessage, index: number) => Promise<void>;
   openLibraryFolder: () => Promise<void>;
   resolveApproval: (decision: "allow_once" | "allow_session" | "deny") => Promise<void>;
   setModel: (provider: string, id: string) => Promise<void>;
@@ -168,6 +170,8 @@ interface Store {
 }
 
 let lastSeq = 0;
+let runtimeGeneration = 0;
+let runtimeNeedsRecovery = false;
 
 function initialWorkspacePreviewWidth(): number {
   try {
@@ -223,8 +227,8 @@ export const useStore = create<Store>((set, get) => ({
   workspacePreviewWidth: initialWorkspacePreviewWidth(),
 
   handleEnvelope: (env) => {
-    // worker 重启后 seq 归零，重置去重游标
-    if (env.seq <= lastSeq && env.seq !== 1) return;
+    // The main process numbers events across Worker generations.
+    if (env.seq <= lastSeq) return;
     lastSeq = env.seq;
 
     const event = env.event;
@@ -237,6 +241,21 @@ export const useStore = create<Store>((set, get) => ({
         set({ requestDebug: event.state });
         return;
       case "ready":
+        if (runtimeNeedsRecovery) {
+          const generation = runtimeGeneration;
+          const crashMessage = get().error;
+          void get().bootstrap().then(() => {
+            if (generation !== runtimeGeneration) return;
+            runtimeNeedsRecovery = false;
+            set((state) => ({
+              ...(state.error === crashMessage ? { error: null } : {}),
+              notice: "运行时已恢复。上次任务已中断，请先检查文件变更。",
+            }));
+          }).catch((reason: unknown) => {
+            if (generation === runtimeGeneration) set({ ready: false, error: cleanIpcError(reason) });
+          });
+          return;
+        }
         set({ ready: true });
         return;
 
@@ -291,6 +310,26 @@ export const useStore = create<Store>((set, get) => ({
         // 「没有凭据」不是一个错误状态，而是一个正常的空状态：
         // 空状态页已经把话说清楚了，再叠一条红条只会让人以为程序坏了
         if (event.code === "E_NO_CREDENTIAL") return;
+        if (event.code === "E_WORKER_CRASH") {
+          runtimeGeneration += 1;
+          runtimeNeedsRecovery = true;
+          set((state) => ({
+            ready: false,
+            streaming: null,
+            approval: null,
+            retryNotice: null,
+            notice: null,
+            error: event.message,
+            session: state.session ? { ...state.session, isStreaming: false } : null,
+            sessions: state.sessions.map((session) => ({ ...session, isStreaming: false })),
+            tools: Object.fromEntries(Object.entries(state.tools).map(([id, tool]) => [id,
+              tool.status === "running" || tool.status === "preparing"
+                ? { ...tool, status: "error" as const, endedAt: Date.now() }
+                : tool,
+            ])),
+          }));
+          return;
+        }
         set({ error: event.message });
         return;
 
@@ -301,6 +340,7 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   bootstrap: async () => {
+    const generation = runtimeGeneration;
     const data = (await window.refractionAgent.invoke({ type: "bootstrap" })) as {
       workspace: string;
       agentName: string;
@@ -317,6 +357,7 @@ export const useStore = create<Store>((set, get) => ({
       requestDebug: RequestDebugState;
       permissionMode?: PermissionMode;
     };
+    if (generation !== runtimeGeneration) return;
     setCurrentLanguage(data.language ?? "zh-CN");
     set({
       ready: true,
@@ -334,6 +375,7 @@ export const useStore = create<Store>((set, get) => ({
       credentials: data.credentials ?? [],
       requestDebug: data.requestDebug ?? { enabled: false, entries: [], limit: 200 },
       permissionMode: data.permissionMode ?? "default",
+      ...(runtimeNeedsRecovery ? { streaming: null, approval: null, retryNotice: null, notice: null, fileChanges: [] } : {}),
       ...(data.state.isStreaming ? {} : transcriptPatch(data.state)),
     });
   },
@@ -351,7 +393,7 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   send: async (text, attachments = [], skillName) => {
-    if (get().navigationBusy) return false;
+    if (get().navigationBusy || !get().ready) return false;
     set({ error: null, attachments: [] });
     // 先本地回显：用户消息本来要等 pi 跑完第一趟才随事件流回来，
     // 网络差时会有几秒「点了发送却什么都没发生」的空白期
@@ -361,7 +403,7 @@ export const useStore = create<Store>((set, get) => ({
       content: text,
       ts: Date.now(),
       local: true,
-      attachments: attachments.map((item) => item.name),
+      attachments: attachments.map((item) => ({ name: item.name, path: item.path })),
       skills: skillName ? [skillName] : [],
     };
     set((s) => ({
@@ -481,6 +523,16 @@ export const useStore = create<Store>((set, get) => ({
 
   openWorkspaceFile: async (path) => {
     await guarded(() => window.refractionAgent.invoke({ type: "workspace.file.open", path }));
+  },
+
+  openAttachment: async (message, index) => {
+    const sessionId = get().session?.sessionId;
+    const attachment = message.attachments?.[index];
+    if (!sessionId || !attachment?.path) return;
+    await guarded(() => window.refractionAgent.invoke({
+      type: "attachment.open", sessionId, timestamp: message.ts, index,
+      ...(message.local ? { pickedPath: attachment.path } : {}),
+    }));
   },
 
   openLibraryFolder: async () => {
@@ -612,7 +664,7 @@ function transcriptPatch(state: SessionSnapshot): Pick<Store, "messages" | "tool
     for (const part of Array.isArray(raw.content) ? raw.content : []) {
       if (part.type === "toolCall") tools[part.id] = {
         toolCallId: part.id, messageId: messages[index]?.id, messageTs: Number(raw.timestamp ?? 0), toolName: part.name, args: part.arguments,
-        status: state.isStreaming ? "running" : "done", startedAt: raw.timestamp ?? 0,
+        status: state.isStreaming ? "running" : "error", startedAt: raw.timestamp ?? 0,
       };
     }
     if (raw.role === "toolResult" && tools[raw.toolCallId]) {
