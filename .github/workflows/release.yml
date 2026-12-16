@@ -42,13 +42,9 @@ jobs:
       matrix:
         include:
           - platform: macOS
-            variant: ARM64
+            variant: both
             os: macos-15-intel
-            args: --mac dmg zip --arm64
-          - platform: macOS
-            variant: x64
-            os: macos-15-intel
-            args: --mac dmg zip --x64
+            args: --mac dmg zip
           - platform: Windows
             variant: x64
             os: windows-latest
@@ -71,7 +67,26 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$VERSION"
       - run: npm ci
       - run: npm run build
-      - name: Build installers
+      - name: Build macOS ARM64 installers
+        if: matrix.platform == 'macOS'
+        run: npx electron-builder --mac dmg zip --arm64 --publish never
+      - name: Preserve ARM64 installers and update metadata
+        if: matrix.platform == 'macOS'
+        run: |
+          mkdir -p /tmp/refraction-agent-macos-arm64
+          cp -R release/. /tmp/refraction-agent-macos-arm64/
+          mv /tmp/refraction-agent-macos-arm64/latest-mac.yml /tmp/refraction-agent-macos-arm64/latest-mac-arm64.yml
+          rm -rf release
+      - name: Build macOS x64 installers
+        if: matrix.platform == 'macOS'
+        run: npx electron-builder --mac dmg zip --x64 --publish never
+      - name: Restore ARM64 installers and update metadata
+        if: matrix.platform == 'macOS'
+        run: |
+          mv release/latest-mac.yml release/latest-mac-x64.yml
+          cp -R /tmp/refraction-agent-macos-arm64/. release/
+      - name: Build Windows and Linux installers
+        if: matrix.platform != 'macOS'
         run: npx electron-builder ${{ matrix.args }} --publish never
       - uses: actions/upload-artifact@v4
         with:
@@ -99,10 +114,10 @@ jobs:
       - name: Assemble update metadata and release assets
         run: |
           mkdir release
-          find artifacts -type f ! -name latest-mac.yml -exec cp {} release/ \;
+          find artifacts -type f ! -name latest-mac-arm64.yml ! -name latest-mac-x64.yml -exec cp {} release/ \;
           node scripts/merge-mac-update-metadata.mjs \
-            artifacts/release-macOS-ARM64/latest-mac.yml \
-            artifacts/release-macOS-x64/latest-mac.yml \
+            artifacts/release-macOS-both/latest-mac-arm64.yml \
+            artifacts/release-macOS-both/latest-mac-x64.yml \
             release/latest-mac.yml
       - name: Publish release assets
         env:
