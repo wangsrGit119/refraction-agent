@@ -41,7 +41,9 @@ import {
   modelsConfigPath,
   normalizeModel,
   probeModels,
+  readDisabledProviders,
   readModelsConfig,
+  writeDisabledProviders,
   writeModelsConfig,
   type StoredProvider,
 } from "./providers.js";
@@ -95,6 +97,8 @@ export class AgentHost {
   private apiKeys: Record<string, string>;
   /** models.json 里的自建渠道，用于区分「内置」与「自定义」 */
   private customProviders: Record<string, StoredProvider> = {};
+  /** 被禁用的渠道 id；禁用只影响可选模型，不删配置也不删凭据 */
+  private disabledProviders = new Set<string>();
   private requestDebug: RequestDebugState = { enabled: false, entries: [], limit: 200 };
   private permissionMode: PermissionMode = "default";
   private requestLogFile: RequestLogFile;
@@ -132,6 +136,7 @@ export class AgentHost {
     this.requestDebug.entries = await this.requestLogFile.recent(this.requestDebug.limit);
 
     this.customProviders = (await readModelsConfig(agentDir)).providers;
+    this.disabledProviders = await readDisabledProviders(agentDir);
     this.enabledGlobalSkills = await this.readEnabledGlobalSkills();
     const modelRuntime = await this.createRuntime();
     this.modelRuntime = modelRuntime;
@@ -267,6 +272,7 @@ export class AgentHost {
     this.currentSessionKey = null;
 
     this.customProviders = (await readModelsConfig(this.opts.agentDir)).providers;
+    this.disabledProviders = await readDisabledProviders(this.opts.agentDir);
     this.modelRuntime = await this.createRuntime();
     this.services = await this.createServices(this.modelRuntime);
 
@@ -486,6 +492,9 @@ export class AgentHost {
         return this.availableModels();
 
       case "model.set": {
+        if (this.disabledProviders.has(cmd.provider)) {
+          throw new Error(`渠道已禁用：${cmd.provider}，请先启用或换一个模型`);
+        }
         const model = this.modelRuntime?.getModel(cmd.provider, cmd.id);
         if (!model) throw new Error(`未知模型：${cmd.provider}/${cmd.id}`);
         // Keep the user's model choice as Pi's default for new sessions.
@@ -562,7 +571,24 @@ export class AgentHost {
         delete cfg.providers[cmd.id];
         await writeModelsConfig(this.opts.agentDir, cfg);
         delete this.apiKeys[cmd.id];
+        if (this.disabledProviders.delete(cmd.id)) {
+          await writeDisabledProviders(this.opts.agentDir, this.disabledProviders);
+        }
         await this.rebuildRuntime();
+        return this.providerList();
+      }
+
+      case "provider.toggle": {
+        this.assertNoRunningSessions();
+        const known = (await this.providerList()).some((p) => p.id === cmd.id);
+        if (!known) throw new Error(`没有这个渠道：${cmd.id}`);
+        if (cmd.enabled) this.disabledProviders.delete(cmd.id);
+        else this.disabledProviders.add(cmd.id);
+        await writeDisabledProviders(this.opts.agentDir, this.disabledProviders);
+        // 禁用的渠道正好是当前会话在用的：切到其它可用模型，别让会话停在一个选不到的模型上
+        if (!cmd.enabled) await this.switchOffDisabledModel();
+        this.push({ kind: "session_state", state: this.snapshot() });
+        await this.emitModels();
         return this.providerList();
       }
 
@@ -703,6 +729,7 @@ export class AgentHost {
 
     await session.bindExtensions({});
     this.session = session;
+    await this.switchOffDisabledModel();
     const sessionWorkspace = workspace;
     const sessionHistory = sessionManager;
     this.unsub = session.subscribe((e) => this.onEvent(e, session, sessionWorkspace, sessionHistory));
@@ -996,14 +1023,20 @@ export class AgentHost {
     return this.session;
   }
 
-  /** 真正可用于建会话的模型对象（带 api/baseUrl 等运行时字段） */
-  private async availableModelObjects() {
+  /** 有凭据的模型，不看渠道是否被禁用（设置页要据此显示「可用」标记） */
+  private async rawAvailableModelObjects() {
     if (!this.modelRuntime) return [];
     try {
       return [...(await this.modelRuntime.getAvailable())];
     } catch {
       return [];
     }
+  }
+
+  /** 真正可用于建会话的模型对象（带 api/baseUrl 等运行时字段），已排除被禁用的渠道 */
+  private async availableModelObjects() {
+    const available = await this.rawAvailableModelObjects();
+    return available.filter((m) => !this.disabledProviders.has(m.provider));
   }
 
   /**
@@ -1018,14 +1051,30 @@ export class AgentHost {
     } catch {
       return [];
     }
-    return avail.map((m) => ({
-      provider: m.provider,
-      id: m.id,
-      name: m.name ?? m.id,
-      contextWindow: m.contextWindow ?? 0,
-      reasoning: !!m.reasoning,
-      available: true,
-    }));
+    return avail
+      .filter((m) => !this.disabledProviders.has(m.provider))
+      .map((m) => ({
+        provider: m.provider,
+        id: m.id,
+        name: m.name ?? m.id,
+        contextWindow: m.contextWindow ?? 0,
+        reasoning: !!m.reasoning,
+        available: true,
+      }));
+  }
+
+  /** 会话当前模型若落在被禁用的渠道上，切到第一个仍可用的模型；没有备选就保持原样 */
+  private async switchOffDisabledModel(): Promise<void> {
+    const session = this.session;
+    const model = session?.model;
+    if (!session || !model || !this.disabledProviders.has(model.provider)) return;
+    const fallback = (await this.availableModelObjects())[0];
+    if (!fallback) return;
+    try {
+      await session.setModel(fallback, { persist: false });
+    } catch {
+      /* 切不过去就保留现状，用户可以在模型下拉里手动选 */
+    }
   }
 
   private async listSessions(): Promise<SessionSummary[]> {
@@ -1068,7 +1117,7 @@ export class AgentHost {
   private async providerList(): Promise<ProviderInfo[]> {
     const runtime = this.modelRuntime;
     if (!runtime) return [];
-    const availableProviders = new Set((await this.availableModelObjects()).map((m) => m.provider));
+    const availableProviders = new Set((await this.rawAvailableModelObjects()).map((m) => m.provider));
 
     return runtime
       .getProviders()
@@ -1085,6 +1134,7 @@ export class AgentHost {
           modelCount: runtime.getModels(p.id).length,
           available,
           hasKey: Boolean(this.apiKeys[p.id]) || available,
+          enabled: !this.disabledProviders.has(p.id),
         };
       })
       .filter((p) => p.custom || p.modelCount > 0)

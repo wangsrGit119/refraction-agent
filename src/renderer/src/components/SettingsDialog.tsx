@@ -44,6 +44,7 @@ export function SettingsDialog() {
   const saveKey = useStore((s) => s.saveKey);
   const saveProvider = useStore((s) => s.saveProvider);
   const removeProvider = useStore((s) => s.removeProvider);
+  const toggleProvider = useStore((s) => s.toggleProvider);
   const probeProvider = useStore((s) => s.probeProvider);
   const view = useStore((s) => s.view);
 
@@ -200,6 +201,20 @@ export function SettingsDialog() {
     }
   }
 
+  async function toggle(p: ProviderInfo, enabled: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      await toggleProvider(p.id, enabled);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const providerName = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
+
   return (
     <section className="settings-page">
       <div className="settings-page-inner">
@@ -225,14 +240,20 @@ export function SettingsDialog() {
 
               <div className="provider-list">
                 {providers.length === 0 && <p className="muted">{t("还没有可用渠道。", "No providers available yet.")}</p>}
-                {providers.map((p) => (
-                  <div key={p.id} className={`provider-row ${p.available ? "ok" : ""}`}>
+                {providers.map((p) => {
+                  // 没填 Key 的渠道用不了，开关按关闭展示且不可操作；填了 Key 之后才允许启用/禁用
+                  const canToggle = p.hasKey;
+                  const switchOn = canToggle && p.enabled;
+                  return (
+                  <div key={p.id} className={`provider-row ${p.available && switchOn ? "ok" : ""} ${switchOn ? "" : "disabled"}`}>
                     <div className="provider-main">
                       <div className="provider-title">
                         <span className="provider-name">{p.name}</span>
                         <code className="provider-id">{p.id}</code>
                         {p.custom && <span className="tag">{t("自定义", "Custom")}</span>}
-                        {p.available ? (
+                        {!p.enabled ? (
+                          <span className="tag">{t("已禁用", "Disabled")}</span>
+                        ) : p.available ? (
                           <span className="tag ok">{t("可用", "Available")}</span>
                         ) : p.hasKey ? (
                           <span className="tag warn">{t("Key 无效", "Invalid key")}</span>
@@ -246,6 +267,23 @@ export function SettingsDialog() {
                       </div>
                     </div>
                     <div className="provider-actions">
+                      <label
+                        className="switch"
+                        title={!canToggle
+                          ? t("先填写 API Key 才能启用这个渠道", "Add an API key before enabling this provider")
+                          : p.enabled
+                            ? t("禁用这个渠道（配置和 Key 都会保留）", "Disable this provider (configuration and key are kept)")
+                            : t("启用这个渠道", "Enable this provider")}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={switchOn}
+                          disabled={busy || !canToggle}
+                          onChange={(e) => void toggle(p, e.target.checked)}
+                          aria-label={t(`${p.enabled ? "禁用" : "启用"}渠道 ${p.name}`, `${p.enabled ? "Disable" : "Enable"} provider ${p.name}`)}
+                        />
+                        <span />
+                      </label>
                       <button
                         className="ghost sm"
                         onClick={() => {
@@ -294,7 +332,8 @@ export function SettingsDialog() {
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
 
@@ -311,7 +350,7 @@ export function SettingsDialog() {
                     >
                       <span>{m.name}</span>
                       <span className="muted">
-                        {m.provider} · {Math.round(m.contextWindow / 1000)}k
+                        {providerName(m.provider)} · {Math.round(m.contextWindow / 1000)}k
                       </span>
                     </button>
                   );

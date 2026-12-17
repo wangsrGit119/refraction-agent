@@ -25,6 +25,7 @@ export function Composer({ disabled }: { disabled: boolean }) {
   const navigationBusy = useStore((s) => s.navigationBusy);
   const pickWorkspace = useStore((s) => s.pickWorkspace);
   const models = useStore((s) => s.models);
+  const providers = useStore((s) => s.providers);
   const current = useStore((s) => s.session?.model);
   const sessionId = useStore((s) => s.session?.sessionId ?? "");
   const usage = useStore((s) => s.session?.usage);
@@ -41,12 +42,47 @@ export function Composer({ disabled }: { disabled: boolean }) {
   const canChangeThinking = !!thinkingLevels && thinkingLevels.length > 1;
   const input = useRef<HTMLTextAreaElement>(null);
   const availableModels = useMemo(() => models.filter((model) => model.available), [models]);
+  // 下拉展开时按渠道分组（渠道名作分组标题，模型列在下面），收起时只显示模型名
+  const modelGroups = useMemo(() => {
+    const order = new Map(providers.map((provider, index) => [provider.id, index]));
+    const nameOf = new Map(providers.map((provider) => [provider.id, provider.name]));
+    const groups = new Map<string, { provider: string; label: string; models: typeof availableModels }>();
+    for (const model of availableModels) {
+      let group = groups.get(model.provider);
+      if (!group) {
+        group = { provider: model.provider, label: nameOf.get(model.provider) ?? model.provider, models: [] };
+        groups.set(model.provider, group);
+      }
+      group.models.push(model);
+    }
+    return [...groups.values()].sort(
+      (a, b) => (order.get(a.provider) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.provider) ?? Number.MAX_SAFE_INTEGER),
+    );
+  }, [availableModels, providers]);
   const currentKey = current ? `${current.provider}/${current.id}` : "";
+  const currentModelName = current
+    ? models.find((model) => model.provider === current.provider && model.id === current.id)?.name ?? current.id
+    : "";
   const contextWindow = current ? models.find((model) => model.provider === current.provider && model.id === current.id)?.contextWindow ?? 0 : 0;
   const [menuOpen, setMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const modelWrap = useRef<HTMLDivElement>(null);
   const [skills, setSkills] = useState<{ name: string; description: string }[]>([]);
   const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !modelWrap.current?.contains(event.target)) setModelMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setModelMenuOpen(false); };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [modelMenuOpen]);
   useEffect(() => {
     let current = true;
     void availableSkills().then((items) => { if (current) setSkills(items); }).catch(() => { if (current) setSkills([]); });
@@ -89,7 +125,39 @@ export function Composer({ disabled }: { disabled: boolean }) {
           <option value="__add_workspace__">＋ {t("添加工作区")}…</option>
         </select>}
         <ContextMeter key={`${sessionId}/${currentKey}`} used={usage?.contextTokens ?? null} percent={usage?.contextPercent ?? null} limit={usage?.contextWindow || contextWindow} />
-        <select className="composer-chip model-chip" value={currentKey} disabled={!availableModels.length} onChange={(event) => { const [provider, ...rest] = event.target.value.split("/"); void setModel(provider, rest.join("/")); }} title={t("选择模型")}>{!currentKey && <option value="">{t("选择模型")}</option>}{availableModels.map((model) => <option key={`${model.provider}/${model.id}`} value={`${model.provider}/${model.id}`}>{model.name}</option>)}</select>
+        <div className="model-picker" ref={modelWrap}>
+          <button
+            type="button"
+            className={`composer-chip model-chip ${modelMenuOpen ? "active" : ""}`}
+            disabled={!availableModels.length}
+            onClick={() => setModelMenuOpen((open) => !open)}
+            title={t("选择模型")}
+            aria-haspopup="listbox"
+            aria-expanded={modelMenuOpen}
+          >
+            <span>{currentModelName || t("选择模型")}</span>
+            <Icon name="down" size={12} />
+          </button>
+          {modelMenuOpen && <div className="model-menu" role="listbox" aria-label={t("选择模型")}>
+            {modelGroups.map((group) => <div className="model-group" key={group.provider}>
+              <div className="model-group-label">{group.label}</div>
+              {group.models.map((model) => {
+                const active = currentKey === `${model.provider}/${model.id}`;
+                return <button
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  key={`${model.provider}/${model.id}`}
+                  className={`model-option ${active ? "active" : ""}`}
+                  onClick={() => { setModelMenuOpen(false); void setModel(model.provider, model.id); }}
+                >
+                  <span>{model.name}</span>
+                  {active && <Icon name="check" size={13} />}
+                </button>;
+              })}
+            </div>)}
+          </div>}
+        </div>
         <select className="composer-chip thinking-chip" value={thinking} disabled={navigationBusy || !canChangeThinking} onChange={(event) => void setThinking(event.target.value as ThinkingLevel)} title={canChangeThinking ? t("思考强度", "Reasoning effort") : t("当前模型未启用可调思考能力，可在设置中编辑模型")} aria-label={t("思考强度", "Reasoning effort")}>{(thinkingLevels?.length ? thinkingLevels : [thinking]).map((level) => <option key={level} value={level}>{t(THINKING_LABELS[level], THINKING_LABELS_EN[level])}</option>)}</select>
         <select className="composer-chip permission-chip" value={permissionMode} onChange={(event) => void setPermissionMode(event.target.value as "default" | "full")} title={permissionMode === "full" ? t("完全授权：自动允许所有工具操作") : t("默认授权：按风险确认工具操作")} aria-label={t("工具授权模式")}><option value="default">{t("默认授权")}</option><option value="full">{t("完全授权")}</option></select>
         <span className="composer-spacer" />

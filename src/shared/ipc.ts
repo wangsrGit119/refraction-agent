@@ -98,6 +98,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     models: z.array(ProviderModelSchema).min(1).max(200),
   }),
   z.object({ type: z.literal("provider.remove"), id: z.string().min(1) }),
+  z.object({ type: z.literal("provider.toggle"), id: z.string().min(1), enabled: z.boolean() }),
   z.object({
     type: z.literal("provider.probe"),
     baseUrl: z.string().url().max(500),
@@ -158,6 +159,8 @@ export interface ProviderInfo {
   available: boolean;
   /** 是否已保存凭据 */
   hasKey: boolean;
+  /** 是否启用；禁用后该渠道下的模型不出现在可选模型里，但配置与凭据都保留 */
+  enabled: boolean;
 }
 
 /** 探测远端 /models 的结果 */

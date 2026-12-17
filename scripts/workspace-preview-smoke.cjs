@@ -196,10 +196,22 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   assert.equal(await evaluate(() => document.querySelector(".workspace-preview") === null), true, "Workspace preview must start closed");
   const meterPlacement = await evaluate(() => {
     const meter = document.querySelector(".context-meter-wrap");
-    const model = document.querySelector(".model-chip");
-    return !!meter && meter.nextElementSibling === model;
+    const picker = meter?.nextElementSibling;
+    return !!picker && picker.classList.contains("model-picker") && !!picker.querySelector(".model-chip");
   });
   assert.equal(meterPlacement, true, "Context meter must sit immediately before model selection");
+  await evaluate(() => document.querySelector(".model-chip").click());
+  await waitFor(() => document.querySelector(".model-menu") !== null);
+  const modelMenu = await evaluate(() => ({
+    chip: document.querySelector(".model-chip").textContent.trim(),
+    label: document.querySelector(".model-group-label").textContent.trim(),
+    option: document.querySelector(".model-option").textContent.trim(),
+  }));
+  assert.equal(modelMenu.chip, "选择模型", "The collapsed model chip must not include the channel name");
+  assert.equal(modelMenu.label, "mock", "The channel name appears as the group header when the menu is open");
+  assert.equal(modelMenu.option, "Mock", "Models are listed under their channel");
+  await evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await waitFor(() => document.querySelector(".model-menu") === null);
   await evaluate(() => document.querySelector(".context-meter").click());
   await waitFor(() => document.querySelector(".context-meter-popover") !== null);
   assert.match(await evaluate(() => document.querySelector(".context-meter-popover").textContent.replace(/\s+/g, " ")), /28%82\.8k \/ 300\.0k tokens/);

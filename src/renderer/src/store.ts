@@ -152,6 +152,7 @@ interface Store {
   saveKey: (provider: string, key: string) => Promise<void>;
   saveProvider: (draft: ProviderDraft) => Promise<ProviderInfo[]>;
   removeProvider: (id: string) => Promise<ProviderInfo[]>;
+  toggleProvider: (id: string, enabled: boolean) => Promise<ProviderInfo[]>;
   probeProvider: (draft: {
     baseUrl: string;
     api: string;
@@ -613,6 +614,18 @@ export const useStore = create<Store>((set, get) => ({
   removeProvider: async (id) => {
     const providers = (await window.refractionAgent.invoke({ type: "provider.remove", id })) as ProviderInfo[];
     set({ providers });
+    await get().bootstrap();
+    return providers;
+  },
+
+  toggleProvider: async (id, enabled) => {
+    const providers = (await window.refractionAgent.invoke({
+      type: "provider.toggle",
+      id,
+      enabled,
+    })) as ProviderInfo[];
+    set({ providers });
+    // 禁用/启用会改变可选模型，bootstrap 一次把 models 和会话当前模型对齐
     await get().bootstrap();
     return providers;
   },

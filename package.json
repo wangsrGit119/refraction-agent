@@ -1,6 +1,6 @@
 {
   "name": "refraction-agent",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "private": true,
   "type": "module",
   "description": "Customizable personal desktop AI agent",
@@ -105,6 +105,7 @@
     "smoke:session-delete": "node scripts/session-delete-smoke.mjs",
     "smoke:memory": "node scripts/memory-smoke.mjs",
     "smoke:skills": "node scripts/skills-smoke.mjs",
+    "smoke:providers": "node scripts/provider-toggle-smoke.mjs",
     "mock-llm": "node scripts/mock-llm.mjs"
   },
   "dependencies": {

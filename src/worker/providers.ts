@@ -63,6 +63,31 @@ export async function writeModelsConfig(agentDir: string, config: ModelsConfig):
   await fs.rename(tmp, file);
 }
 
+/**
+ * 渠道的启用/禁用状态单独存一个文件，不写进 models.json：
+ * models.json 归 pi 管，往里塞自定义字段有校验风险；而且内置渠道不在 models.json 里，也需要能被禁用。
+ */
+export const PROVIDER_STATE_FILE = "provider-state.json";
+
+export async function readDisabledProviders(agentDir: string): Promise<Set<string>> {
+  try {
+    const raw = await fs.readFile(path.join(agentDir, PROVIDER_STATE_FILE), "utf8");
+    const parsed = JSON.parse(raw) as { disabled?: unknown };
+    const list = Array.isArray(parsed?.disabled) ? parsed.disabled : [];
+    return new Set(list.filter((id): id is string => typeof id === "string"));
+  } catch {
+    return new Set();
+  }
+}
+
+export async function writeDisabledProviders(agentDir: string, disabled: Set<string>): Promise<void> {
+  const file = path.join(agentDir, PROVIDER_STATE_FILE);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, `${JSON.stringify({ disabled: [...disabled].sort() }, null, 2)}\n`, "utf8");
+  await fs.rename(tmp, file);
+}
+
 const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_TOKENS = 8_192;
 
