@@ -54,12 +54,20 @@ async function run() {
   const preload = path.join(root, "preload.cjs");
   await fs.writeFile(preload, `const {contextBridge,ipcRenderer}=require('electron');
 const eventListeners=new Set();
+const maximizeListeners=new Set();
+const windowControlCalls=[];
+let maximized=false;
 contextBridge.exposeInMainWorld('refractionAgent', {
+ isWindows:true,
  invoke: command => ipcRenderer.invoke('refraction-agent:cmd', command),
  onEvent: callback => { const listener=(_event,data)=>callback(data); eventListeners.add(listener); ipcRenderer.on('refraction-agent:event',listener); return ()=>{eventListeners.delete(listener);ipcRenderer.removeListener('refraction-agent:event',listener);} },
- onUpdateStatus: callback => { const listener=(_event,data)=>callback(data); ipcRenderer.on('refraction-agent:update',listener); return ()=>ipcRenderer.removeListener('refraction-agent:update',listener); }
+ onUpdateStatus: callback => { const listener=(_event,data)=>callback(data); ipcRenderer.on('refraction-agent:update',listener); return ()=>ipcRenderer.removeListener('refraction-agent:update',listener); },
+ minimizeWindow:()=>windowControlCalls.push('minimize'),
+ toggleMaximizeWindow:()=>{windowControlCalls.push('toggle-maximize');maximized=!maximized;for(const callback of maximizeListeners)callback(maximized)},
+ closeWindow:()=>windowControlCalls.push('close'),
+ onWindowMaximized:callback=>{maximizeListeners.add(callback);return()=>maximizeListeners.delete(callback)}
 });
-contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for (const listener of eventListeners) listener(null,envelope); } });`);
+contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for (const listener of eventListeners) listener(null,envelope); }, windowControlCalls:()=>windowControlCalls });`);
 
   await app.whenReady();
   const { Store } = require(storeBundle);
@@ -82,7 +90,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   let activeSession = null;
   const snapshot = (dir, history = true) => ({ workspace: dir, sessionId: dir, sessionPath: `${dir}/session.jsonl`,
     title: dir === downloads ? "下载目录对话" : "其他对话", messages: history && dir === downloads ? messages : [],
-    thinkingLevel: "off", availableThinkingLevels: ["off"], isStreaming: false, usage });
+    thinkingLevel: "off", availableThinkingLevels: ["off", "low", "medium", "high"], isStreaming: false, usage });
   const store = { workspace: downloads, defaultWorkspace: downloads, workspacePaths: [downloads, other],
     agentName: "预览回归测试", agentLogoDataUrl: null,
     get language() { return preferences.language; },
@@ -126,6 +134,11 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
       deletedSessions.push(command.path);
       return { deleted: true, active: false, state: snapshot(downloads, false) };
     }
+    if (command.type === "thinking.set") {
+      activeSession = { ...snapshot(store.workspace), thinkingLevel: command.level };
+      return activeSession;
+    }
+    if (command.type === "permission.set") return { permissionMode: command.mode };
     if (command.type === "workspace.files.list") {
       requests.push({ workspace: store.workspace, path: command.path });
       if (slowLists) { slowLists = false; await sleep(300); return { entries: [{ name: "过期目录结果.txt", path: "stale.txt", kind: "file", size: 1 }] }; }
@@ -159,6 +172,15 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
 
   await win.loadFile(path.join(sourceRoot, "out/renderer/index.html"));
   await waitFor(() => document.querySelector(".dashboard-generation-guide") !== null);
+  await waitFor(() => document.querySelector(".window-controls") !== null);
+  assert.equal(await evaluate(() => getComputedStyle(document.querySelector(".titlebar")).webkitAppRegion), "drag", "The Windows titlebar should remain draggable");
+  await evaluate(() => document.querySelector('.window-control[aria-label="最小化"]').click());
+  await evaluate(() => document.querySelector('.window-control[aria-label="最大化"]').click());
+  await waitFor(() => document.querySelector('.window-control[aria-label="还原"]') !== null);
+  await evaluate(() => document.querySelector('.window-control[aria-label="还原"]').click());
+  await waitFor(() => document.querySelector('.window-control[aria-label="最大化"]') !== null);
+  await evaluate(() => document.querySelector('.window-control[aria-label="关闭"]').click());
+  assert.deepEqual(await evaluate(() => window.refractionAgentTest.windowControlCalls()), ["minimize", "toggle-maximize", "toggle-maximize", "close"], "Window controls should invoke minimize, maximize/restore, and close in order");
   assert.equal(await evaluate(() => document.querySelector(".primary-nav button.active")?.textContent), "工作台", "App must open on the dashboard");
   assert.equal(await evaluate(() => document.querySelector(".workspace-card") === null), true, "Sidebar must not duplicate the workspace indicator");
   assert.equal(await evaluate(() => Array.from(document.querySelectorAll(".primary-nav button")).some((button) => button.textContent === "对话")), false, "Conversation history already lives under each workspace");
@@ -178,8 +200,23 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   await waitFor(() => document.querySelector(".skill-empty strong")?.textContent === "No Skills imported yet");
   await evaluate(() => document.querySelector(".new-session").click());
   await waitFor(() => document.querySelector(".composer-shell textarea")?.placeholder.startsWith("Give "));
-  assert.equal(await evaluate(() => document.querySelector(".thinking-chip option:checked")?.textContent), "Fast", "Reasoning labels must follow the selected language");
-  assert.equal(await evaluate(() => document.querySelector(".permission-chip option:checked")?.textContent), "Default access");
+  assert.equal(await evaluate(() => document.querySelector(".thinking-chip > span")?.textContent), "Fast", "Reasoning labels must follow the selected language");
+  assert.equal(await evaluate(() => document.querySelector(".permission-chip > span")?.textContent), "Default access");
+  await evaluate(() => document.querySelector(".thinking-chip").click());
+  await waitFor(() => document.querySelector(".thinking-picker .composer-choice-menu") !== null);
+  assert.equal(await evaluate(() => getComputedStyle(document.querySelector(".thinking-picker .composer-choice-menu")).borderRadius), "14px", "Thinking choices should use the rounded model-menu surface");
+  assert.equal(await evaluate(() => document.querySelector('.thinking-picker [role="option"][aria-selected="true"] > span')?.textContent), "Fast");
+  await evaluate(() => Array.from(document.querySelectorAll(".thinking-picker [role=option]")).find((option) => option.textContent.includes("Light")).click());
+  await waitFor(() => document.querySelector(".thinking-chip > span")?.textContent === "Light");
+  await evaluate(() => document.querySelector(".permission-chip").click());
+  await waitFor(() => document.querySelector(".permission-picker .composer-choice-menu") !== null);
+  assert.equal(await evaluate(() => getComputedStyle(document.querySelector(".permission-picker .composer-choice-menu")).borderRadius), "14px", "Permission choices should use the rounded model-menu surface");
+  assert.equal(await evaluate(() => document.querySelector('.permission-picker [role="option"][aria-selected="true"] > span')?.textContent), "Default access");
+  await evaluate(() => Array.from(document.querySelectorAll(".permission-picker [role=option]")).find((option) => option.textContent.includes("Full access")).click());
+  await waitFor(() => document.querySelector(".permission-chip > span")?.textContent === "Full access");
+  await evaluate(() => document.querySelector(".permission-chip").click());
+  await evaluate(() => Array.from(document.querySelectorAll(".permission-picker [role=option]")).find((option) => option.textContent.includes("Default access")).click());
+  await waitFor(() => document.querySelector(".permission-chip > span")?.textContent === "Default access");
   await evaluate(() => document.querySelector(".sidebar-profile").click());
   await evaluate(() => Array.from(document.querySelectorAll(".settings-popover button")).find((button) => button.textContent.includes("Display & Font")).click());
   await waitFor(() => document.querySelector(".appearance-language-card select")?.value === "en");

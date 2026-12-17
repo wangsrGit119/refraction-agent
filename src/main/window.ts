@@ -1,8 +1,10 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, shell } from "electron";
+import { app, BrowserWindow, ipcMain, shell } from "electron";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
+const windowControlChannel = "refraction-agent:window-control";
+const windowStateChannel = "refraction-agent:window-state";
 
 export function createWindow(title = "折光", iconPath?: string): BrowserWindow {
   const win = new BrowserWindow({
@@ -11,8 +13,9 @@ export function createWindow(title = "折光", iconPath?: string): BrowserWindow
     minWidth: 920,
     minHeight: 620,
     show: false,
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 16, y: 18 },
+    ...(process.platform === "win32"
+      ? { frame: false }
+      : { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 18 } }),
     backgroundColor: "#fafafa",
     title,
     ...(iconPath ? { icon: iconPath } : {}),
@@ -23,6 +26,22 @@ export function createWindow(title = "折光", iconPath?: string): BrowserWindow
       nodeIntegration: false,
     },
   });
+
+  const controlWindow = (event: Electron.IpcMainEvent, action: unknown) => {
+    if (BrowserWindow.fromWebContents(event.sender) !== win) return;
+    if (action === "minimize") win.minimize();
+    else if (action === "toggle-maximize") {
+      if (win.isMaximized()) win.unmaximize();
+      else win.maximize();
+    } else if (action === "close") win.close();
+  };
+  ipcMain.on(windowControlChannel, controlWindow);
+  const sendMaximizeState = () => {
+    if (!win.isDestroyed()) win.webContents.send(windowStateChannel, win.isMaximized());
+  };
+  win.on("maximize", sendMaximizeState);
+  win.on("unmaximize", sendMaximizeState);
+  win.once("closed", () => ipcMain.removeListener(windowControlChannel, controlWindow));
 
   win.once("ready-to-show", () => win.show());
 

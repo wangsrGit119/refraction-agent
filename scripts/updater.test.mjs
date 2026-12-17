@@ -60,6 +60,8 @@ test("Windows checks updates without auto-downloading or installing on quit", as
   assert.equal(children.autoInstallOnAppQuit, false);
   assert.equal(children.allowPrerelease, false);
   assert.equal((await manager.check()).phase, "checking");
+  assert.equal(calls.downloads, 0, "A startup or manual check must never download an update automatically");
+  assert.equal(calls.installs, 0, "An update check must never install or restart the app");
   children.emit("update-available", { version: "0.1.8" });
   assert.equal(manager.getStatus().phase, "available");
   await manager.download();

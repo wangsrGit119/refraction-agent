@@ -13,6 +13,7 @@ import { LibraryPanel } from "./LibraryPanel";
 import { t } from "../i18n";
 
 export function App() {
+  const isWindows = window.refractionAgent.isWindows;
   const bootstrap = useStore((s) => s.bootstrap);
   const handleEnvelope = useStore((s) => s.handleEnvelope);
   const setUpdateStatus = useStore((s) => s.setUpdateStatus);
@@ -36,9 +37,15 @@ export function App() {
   const setWorkspacePreviewWidth = useStore((s) => s.setWorkspacePreviewWidth);
   const toggleWorkspacePreview = useStore((s) => s.toggleWorkspacePreview);
   const language = useStore((s) => s.language);
+  const [isMaximized, setIsMaximized] = useState(false);
   void language;
 
   useEffect(() => { document.title = agentName; }, [agentName]);
+
+  useEffect(() => {
+    if (!isWindows) return;
+    return window.refractionAgent.onWindowMaximized(setIsMaximized);
+  }, [isWindows]);
 
   useEffect(() => {
     const unsub = window.refractionAgent.onEvent(handleEnvelope);
@@ -60,10 +67,12 @@ export function App() {
   const pageTitle = view === "dashboard" ? t("工作台") : view === "library" ? t("资料库") : view === "skills" ? "Skills" : view === "models" ? `${t("设置")} / ${t("模型与渠道")}` : view === "logs" ? `${t("设置")} / ${t("请求日志")}` : view === "agent" ? `${t("设置")} / ${t("智能体资料")}` : view === "workspace-settings" ? `${t("设置")} / ${t("工作区")}` : view === "appearance-settings" ? `${t("设置")} / ${t("显示与字体")}` : heading || t("对话");
 
   return (
-    <div className="app">
+    <div className={`app ${isWindows ? "is-windows" : ""}`}>
       <Sidebar />
       <main className="main">
-        <header className="titlebar">
+        <header className="titlebar" onDoubleClick={(event) => {
+          if (isWindows && !(event.target as HTMLElement).closest("button, a, select")) window.refractionAgent.toggleMaximizeWindow();
+        }}>
           <div className="titlebar-inner">
             <div className="header-location"><Icon name={view === "dashboard" ? "dashboard" : view === "library" ? "library" : view === "skills" ? "skills" : view === "models" ? "models" : view === "logs" ? "logs" : view === "workspace-settings" ? "folder" : view === "appearance-settings" ? "settings" : view === "agent" ? "spark" : "chat"} /><span>{pageTitle}</span></div>
             <div className="spacer" />
@@ -72,6 +81,11 @@ export function App() {
             </button>}
             {view === "chat" && <button className={`preview-toggle ${workspacePreviewOpen ? "active" : ""}`} onClick={toggleWorkspacePreview} disabled={navigationBusy} aria-label={workspacePreviewOpen ? t("关闭文件预览") : t("打开工作区文件预览")} title={navigationBusy ? t("正在切换工作区") : t("预览当前工作区文件")}><Icon name="folder" size={15} /><span>{t("文件")}</span></button>}
             <span className="workspace-indicator" title={displayedWorkspace}><Icon name="folder" size={14} />{displayedWorkspace === defaultWorkspace ? t("默认工作区") : displayedWorkspace.split(/[\\/]/).filter(Boolean).at(-1) || t("本地工作区")}</span>
+            {isWindows && <div className="window-controls" aria-label={t("窗口控制", "Window controls")}>
+              <button className="window-control" onClick={() => window.refractionAgent.minimizeWindow()} aria-label={t("最小化", "Minimize")} title={t("最小化", "Minimize")}><Icon name="minimize" size={15} /></button>
+              <button className="window-control" onClick={() => window.refractionAgent.toggleMaximizeWindow()} aria-label={isMaximized ? t("还原", "Restore") : t("最大化", "Maximize")} title={isMaximized ? t("还原", "Restore") : t("最大化", "Maximize")}><Icon name={isMaximized ? "restore" : "maximize"} size={13} /></button>
+              <button className="window-control close" onClick={() => window.refractionAgent.closeWindow()} aria-label={t("关闭", "Close")} title={t("关闭", "Close")}><Icon name="close" size={15} /></button>
+            </div>}
           </div>
         </header>
 

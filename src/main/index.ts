@@ -75,6 +75,8 @@ if (!app.requestSingleInstanceLock()) {
       if (win && !win.isDestroyed()) win.webContents.send("refraction-agent:update", status);
     } });
     registerIpc(store, supervisor, () => win, updateManager);
+    // Startup check only announces availability; downloads and installation stay user-triggered.
+    void updateManager.check();
   });
 
   app.on("window-all-closed", () => {

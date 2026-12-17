@@ -158,14 +158,100 @@ export function Composer({ disabled }: { disabled: boolean }) {
             </div>)}
           </div>}
         </div>
-        <select className="composer-chip thinking-chip" value={thinking} disabled={navigationBusy || !canChangeThinking} onChange={(event) => void setThinking(event.target.value as ThinkingLevel)} title={canChangeThinking ? t("思考强度", "Reasoning effort") : t("当前模型未启用可调思考能力，可在设置中编辑模型")} aria-label={t("思考强度", "Reasoning effort")}>{(thinkingLevels?.length ? thinkingLevels : [thinking]).map((level) => <option key={level} value={level}>{t(THINKING_LABELS[level], THINKING_LABELS_EN[level])}</option>)}</select>
-        <select className="composer-chip permission-chip" value={permissionMode} onChange={(event) => void setPermissionMode(event.target.value as "default" | "full")} title={permissionMode === "full" ? t("完全授权：自动允许所有工具操作") : t("默认授权：按风险确认工具操作")} aria-label={t("工具授权模式")}><option value="default">{t("默认授权")}</option><option value="full">{t("完全授权")}</option></select>
+        <ComposerChoicePicker
+          className="thinking-picker"
+          chipClassName="thinking-chip"
+          label={t("思考强度", "Reasoning effort")}
+          title={canChangeThinking ? t("思考强度", "Reasoning effort") : t("当前模型未启用可调思考能力，可在设置中编辑模型")}
+          value={thinking}
+          disabled={navigationBusy || !canChangeThinking}
+          options={(thinkingLevels?.length ? thinkingLevels : [thinking]).map((level) => ({ value: level, label: t(THINKING_LABELS[level], THINKING_LABELS_EN[level]) }))}
+          onChange={(level) => void setThinking(level as ThinkingLevel)}
+        />
+        <ComposerChoicePicker
+          className="permission-picker"
+          chipClassName="permission-chip"
+          label={t("工具授权模式")}
+          title={permissionMode === "full" ? t("完全授权：自动允许所有工具操作") : t("默认授权：按风险确认工具操作")}
+          value={permissionMode}
+          options={[{ value: "default", label: t("默认授权") }, { value: "full", label: t("完全授权") }]}
+          onChange={(mode) => void setPermissionMode(mode as "default" | "full")}
+        />
         <span className="composer-spacer" />
         {isStreaming && <button className="stop-button" onClick={() => void abort()} title={t("停止生成")}><Icon name="stop" size={16} /></button>}
         <button className="send-button" disabled={!text.trim() || disabled || navigationBusy} onClick={() => void submit()} title={isStreaming ? t("发送并排队") : t("发送消息")}><Icon name="arrow" size={18} /></button>
       </div>
     </div>
     <div className="composer-caption"><span><Icon name="shield" size={12} />{permissionMode === "full" ? t("完全授权：工具操作会自动执行") : t("有风险的操作会请求确认")}</span><span>{t("Enter 发送 · Shift + Enter 换行", "Enter to send · Shift + Enter for a new line")}</span></div>
+  </div>;
+}
+
+function ComposerChoicePicker({
+  className,
+  chipClassName,
+  label,
+  title,
+  value,
+  options,
+  disabled = false,
+  onChange,
+}: {
+  className: string;
+  chipClassName: string;
+  label: string;
+  title: string;
+  value: string;
+  options: { value: string; label: string }[];
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !wrap.current?.contains(event.target)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return <div className={`composer-choice-picker ${className}`} ref={wrap}>
+    <button
+      type="button"
+      className={`composer-chip choice-chip ${chipClassName} ${open ? "active" : ""}`}
+      disabled={disabled}
+      onClick={() => setOpen((current) => !current)}
+      title={title}
+      aria-label={label}
+      aria-haspopup="listbox"
+      aria-expanded={open}
+    >
+      <span>{options.find((option) => option.value === value)?.label ?? value}</span>
+      <Icon name="down" size={12} />
+    </button>
+    {open && <div className="composer-choice-menu" role="listbox" aria-label={label}>
+      {options.map((option) => {
+        const selected = option.value === value;
+        return <button
+          key={option.value}
+          type="button"
+          role="option"
+          aria-selected={selected}
+          className={`model-option ${selected ? "active" : ""}`}
+          onClick={() => { setOpen(false); onChange(option.value); }}
+        >
+          <span>{option.label}</span>
+          {selected && <Icon name="check" size={13} />}
+        </button>;
+      })}
+    </div>}
   </div>;
 }
 

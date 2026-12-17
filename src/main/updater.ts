@@ -16,7 +16,7 @@ export interface UpdateController {
   dispose(): void;
 }
 
-/** Checks GitHub Releases only when the user requests it. */
+/** Checks GitHub Releases on startup and when the user requests it. */
 export class UpdateManager implements UpdateController {
   private readonly updater?: AppUpdater;
   private readonly packaged: boolean;
