@@ -12,6 +12,7 @@ const renderers = DocViewerRenderers.filter((renderer) => renderer !== MSDocRend
 export function WorkspacePreviewPanel({ width }: { width: number }) {
   const workspace = useStore((s) => s.workspace);
   const selectedFile = useStore((s) => s.workspacePreviewFile);
+  const selectedFileWorkspace = useStore((s) => s.workspacePreviewFileWorkspace);
   const selectFile = useStore((s) => s.selectWorkspacePreviewFile);
   const close = useStore((s) => s.closeWorkspacePreview);
   const navigationBusy = useStore((s) => s.navigationBusy);
@@ -60,14 +61,15 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
       setReading(false);
       return () => { current = false; };
     }
+    setPreview(null);
     setReading(true);
     setError("");
-    void window.refractionAgent.invoke({ type: "workspace.file.read", path: selectedFile })
+    void window.refractionAgent.invoke({ type: "workspace.file.read", path: selectedFile, workspace: selectedFileWorkspace ?? workspace })
       .then((result) => { if (current) setPreview(result as WorkspaceFilePreview); })
       .catch((err: unknown) => { if (current) setError(err instanceof Error ? err.message : String(err)); })
       .finally(() => { if (current) setReading(false); });
     return () => { current = false; };
-  }, [workspace, selectedFile]);
+  }, [workspace, selectedFile, selectedFileWorkspace]);
 
   const documents = useMemo(() => preview?.dataUrl ? [{
     uri: preview.dataUrl,
@@ -82,8 +84,6 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
 
   function goBack() {
     if (selectedFile) {
-      const parent = selectedFile.includes("/") ? selectedFile.slice(0, selectedFile.lastIndexOf("/")) : ".";
-      setDirectory(parent || ".");
       selectFile(null);
       return;
     }

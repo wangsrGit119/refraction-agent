@@ -143,8 +143,7 @@ function WorkspacePreviewResizer({ width, onChange }: { width: number; onChange:
   useEffect(() => {
     if (!active) return;
     const move = (event: PointerEvent) => {
-      if (!dragging.current) return;
-      onChange(window.innerWidth - event.clientX);
+      if (dragging.current) onChange(window.innerWidth - event.clientX);
     };
     const stop = () => {
       dragging.current = false;
@@ -185,7 +184,7 @@ function WorkspacePreviewResizer({ width, onChange }: { width: number; onChange:
       if (event.key === "ArrowLeft") { event.preventDefault(); onChange(width + 20); }
       if (event.key === "ArrowRight") { event.preventDefault(); onChange(width - 20); }
     }}
-  />;
+  >{active && <div className="workspace-preview-resize-overlay" aria-hidden="true" />}</div>;
 }
 
 function StarterCards({ disabled }: { disabled: boolean }) {

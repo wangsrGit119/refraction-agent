@@ -62,6 +62,6 @@ Choose one of these fixed category folder names. Use `其他` when no category f
 2. Choose one fixed category and today's local date.
 3. Check the matching category folder for an existing entry with the same date and slug. Update it when it is the same subject.
 4. Create or update the Markdown file at `<library root>/<类别>/YYYY-MM-DD-<slug>.md`.
-5. Confirm the saved title, category, and workspace relative path in the response. If the write fails, state that clearly and do not claim it was saved.
+5. Confirm the saved title and category in the response, and include a clickable Markdown link to the saved file using its absolute path. The library is shared across workspaces, so do not present its path as relative to the active workspace. If the write fails, state that clearly and do not claim it was saved.
 
 When no save or archive intent is present, answer normally and do not add anything to the library.

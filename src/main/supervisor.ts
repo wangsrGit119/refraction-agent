@@ -134,7 +134,7 @@ export class Supervisor {
   }
 
   async request(command: Command): Promise<unknown> {
-    if (this.preparingUpdate && (command.type === "prompt.send" || command.type === "prompt.steer")) {
+    if (this.preparingUpdate && (command.type === "prompt.send" || command.type === "prompt.editSend" || command.type === "prompt.steer")) {
       throw new Error("正在安装应用更新，请稍后再发送消息");
     }
     const child = this.child;
@@ -146,7 +146,7 @@ export class Supervisor {
       this.rememberForeground(command.type === "bootstrap" ? (result as { state: SessionSnapshot }).state : result as SessionSnapshot);
     } else if (command.type === "session.delete") {
       this.rememberForeground((result as { state: SessionSnapshot }).state);
-    } else if (command.type === "prompt.send") {
+    } else if (command.type === "prompt.send" || command.type === "prompt.editSend") {
       // Pi persists a new conversation once the first prompt arrives. Retain that
       // history if the worker dies before it emits the final session snapshot.
       this.foregroundHasMessages = true;

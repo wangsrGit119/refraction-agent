@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -101,6 +101,9 @@ export function registerIpc(
         for (const attachment of attachments) pickedAttachments.add(attachment.path);
         return attachments;
       }
+      case "clipboard.writeText":
+        clipboard.writeText(cmd.text);
+        return { copied: true };
       case "attachment.open": {
         if (cmd.pickedPath && !pickedAttachments.has(cmd.pickedPath)) {
           throw new Error(store.language === "en" ? "This file is not an attachment in the current chat." : "这个文件不是当前对话中可打开的附件。");
@@ -302,7 +305,7 @@ export function registerIpc(
         return listWorkspaceFiles(store.workspace, cmd.path ?? ".");
 
       case "workspace.file.read":
-        return readWorkspaceFile(store.workspace, cmd.path);
+        return readLocalFile(cmd.workspace ?? store.workspace, cmd.path);
 
       case "library.files.list": {
         const root = await ensureLibraryDirectory();
@@ -368,7 +371,7 @@ export function registerIpc(
       }
 
       case "workspace.file.open": {
-        const { target } = await resolveWorkspacePath(store.workspace, cmd.path);
+        const target = await resolveLocalFilePath(cmd.workspace ?? store.workspace, cmd.path);
         if (!(await fs.stat(target)).isFile()) throw new Error("选择的路径不是文件");
         const error = await shell.openPath(target);
         if (error) throw new Error(error);
@@ -419,6 +422,12 @@ async function resolveWorkspacePath(workspace: string, requested: string): Promi
     throw new Error("只能预览当前工作区内的文件");
   }
   return { root, target };
+}
+
+// Explicit file previews and user-clicked links may refer to any local file.
+// Directory browsing, dashboard/library reads and writes keep their own scoped resolvers.
+async function resolveLocalFilePath(workspace: string, requested: string): Promise<string> {
+  return fs.realpath(path.resolve(workspace, requested));
 }
 
 async function ensureLibraryDirectory(): Promise<string> {
@@ -532,22 +541,38 @@ async function readWorkspaceFile(workspace: string, requested: string) {
     resolved = await resolveWorkspacePath(workspace, requested);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return {
-        path: requested,
-        name: path.basename(requested),
-        kind: "unsupported" as const,
-        message: "找不到这个文件，可能已移动或路径编码无效。",
-      };
+      return missingFilePreview(requested);
     }
     throw error;
   }
   const { root, target } = resolved;
+  return readFilePreview(target, path.relative(root, target).split(path.sep).join("/"));
+}
+
+async function readLocalFile(workspace: string, requested: string) {
+  let target: string;
+  try {
+    target = await resolveLocalFilePath(workspace, requested);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return missingFilePreview(requested);
+    throw error;
+  }
+  return readFilePreview(target, target);
+}
+
+function missingFilePreview(requested: string) {
+  return {
+    path: requested, name: path.basename(requested), kind: "unsupported" as const,
+    message: "找不到这个文件，可能已移动或路径编码无效。",
+  };
+}
+
+async function readFilePreview(target: string, displayPath: string) {
   const stat = await fs.stat(target);
-  const relative = path.relative(root, target).split(path.sep).join("/");
   const name = path.basename(target);
   if (!stat.isFile()) throw new Error("选择的路径不是文件");
   if (stat.size > 8 * 1024 * 1024) {
-    return { path: relative, name, kind: "unsupported" as const, message: "文件超过 8 MB，暂不支持预览。" };
+    return { path: displayPath, name, kind: "unsupported" as const, message: "文件超过 8 MB，暂不支持预览。" };
   }
   const buffer = await fs.readFile(target);
   const extension = path.extname(target).toLowerCase();
@@ -563,10 +588,10 @@ async function readWorkspaceFile(workspace: string, requested: string) {
   };
   const mime = mimeTypes[extension];
   if (!mime && buffer.includes(0)) {
-    return { path: relative, name, kind: "unsupported" as const, message: "这是二进制文件，暂不支持预览。" };
+    return { path: displayPath, name, kind: "unsupported" as const, message: "这是二进制文件，暂不支持预览。" };
   }
   if (!mime && stat.size > 2 * 1024 * 1024) {
-    return { path: relative, name, kind: "unsupported" as const, message: "文本文件超过 2 MB，暂不支持预览。" };
+    return { path: displayPath, name, kind: "unsupported" as const, message: "文本文件超过 2 MB，暂不支持预览。" };
   }
-  return { path: relative, name, kind: "document" as const, dataUrl: `data:${mime};base64,${buffer.toString("base64")}` };
+  return { path: displayPath, name, kind: "document" as const, dataUrl: `data:${mime ?? "text/plain"};base64,${buffer.toString("base64")}` };
 }

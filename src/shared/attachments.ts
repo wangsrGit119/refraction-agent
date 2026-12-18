@@ -24,6 +24,16 @@ export function buildPromptWithAttachments(text: string, attachments: PickedAtta
   return { text: prompt, images: attachments.flatMap((item) => item.image ? [item.image] : []) };
 }
 
+/** Replace the visible prompt while keeping hidden skill and attachment context from history. */
+export function replacePresentedUserMessageText(original: string, replacement: string): string {
+  const skillBlock = original.match(/^(<skill name="([^"]+)" location="[^"]*">\nReferences are relative to [^\n]+\.\n\n[\s\S]*?\n<\/skill>)(?:\n\n([\s\S]*))?$/);
+  const skillPrefix = skillBlock ? `${skillBlock[1]}\n\n` : "";
+  const promptWithAttachments = skillBlock ? skillBlock[3] ?? "" : original;
+  const visibleText = presentUserMessage(promptWithAttachments).text;
+  if (!promptWithAttachments.startsWith(visibleText)) throw new Error("无法安全编辑这条消息");
+  return `${skillPrefix}${replacement}${promptWithAttachments.slice(visibleText.length)}`;
+}
+
 /** Unpack only the attachment suffix added by the app, also for Pi Skill expansion. */
 export function presentUserMessage(text: string): { text: string; attachments: AttachmentReference[]; skills?: string[] } {
   const skills: string[] = [];

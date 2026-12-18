@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { realpathSync, readFileSync, statSync } from "node:fs";
 import { constants as fsConstants, unlinkSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -32,7 +33,7 @@ import type {
   WorkerOutbound,
 } from "@shared/ipc";
 import { approvalExtension, approvalKey, canReuseApproval, type ApprovalRequest } from "./approval.js";
-import { presentUserMessage } from "@shared/attachments";
+import { presentUserMessage, replacePresentedUserMessageText } from "@shared/attachments";
 import { memoryContextExtension, memoryTool, type MemoryPaths } from "./memory.js";
 import { plainMemoryFile, privateDirectory, workspaceResources, workspaceSkillsDirectory, WORKSPACE_AGENT_DIR } from "./workspace-resources.js";
 import { installRequestDebugLogging } from "./request-debug.js";
@@ -73,6 +74,12 @@ interface SuspendedSession {
   unsub?: () => void;
 }
 
+interface ArtifactSnapshot {
+  existed: boolean;
+  data?: Buffer;
+  mode?: number;
+}
+
 export class AgentHost {
   private services?: AgentSessionServices;
   private modelRuntime?: ModelRuntime;
@@ -81,6 +88,10 @@ export class AgentHost {
   private history?: SessionManager;
   private currentSessionKey: string | null = null;
   private readonly suspendedSessions = new Map<string, SuspendedSession>();
+  /** First pre-write version of each artifact in every user turn, isolated per session. */
+  private readonly artifactSnapshots = new Map<string, Map<string, Map<string, ArtifactSnapshot>>>();
+  /** The foreground session can change while a suspended session is still running. */
+  private readonly activeArtifactCheckpoints = new Map<string, string>();
   private commandQueue: Promise<unknown> = Promise.resolve();
 
   private seq = 0;
@@ -270,6 +281,8 @@ export class AgentHost {
     }
     this.suspendedSessions.clear();
     this.currentSessionKey = null;
+    this.artifactSnapshots.clear();
+    this.activeArtifactCheckpoints.clear();
 
     this.customProviders = (await readModelsConfig(this.opts.agentDir)).providers;
     this.disabledProviders = await readDisabledProviders(this.opts.agentDir);
@@ -436,11 +449,13 @@ export class AgentHost {
         // begin writing to the deleted file while an asynchronous unlink yields.
         unlinkSync(targetPath);
         if (suspendedEntry) {
+          this.clearArtifactState(this.artifactSessionKey(suspendedEntry[1].session, suspendedEntry[1].history, suspendedEntry[1].workspace));
           suspendedEntry[1].unsub?.();
           suspendedEntry[1].session.dispose();
           this.suspendedSessions.delete(suspendedEntry[0]);
         }
         if (isActive) {
+          this.clearArtifactState(this.artifactSessionKey(this.session, this.history, this.opts.workspace));
           this.sessionAllowed.clear();
           this.cancelApprovals(this.session?.sessionId);
           this.unsub?.();
@@ -470,6 +485,33 @@ export class AgentHost {
         // 不能 await：prompt 要等整轮跑完才 resolve，会把 IPC 卡住
         void session
           .prompt(cmd.text, { streamingBehavior: "followUp", ...(cmd.images?.length ? { images: cmd.images } : {}) })
+          .catch((err: unknown) => this.pushError(err));
+        return { accepted: true };
+      }
+
+      case "prompt.editSend": {
+        const session = this.requireSession();
+        if (session.isStreaming || session.isCompacting) throw new Error("请等当前回复结束后再编辑消息");
+        const entry = session.sessionManager.getEntry(cmd.entryId);
+        const activeEntry = session.sessionManager.buildContextEntries().find((item) => item.id === cmd.entryId);
+        if (!entry || !activeEntry || entry.type !== "message" || entry.message.role !== "user") {
+          throw new Error("这条消息已不在当前对话中，请刷新后重试");
+        }
+        const oldText = typeof entry.message.content === "string"
+          ? entry.message.content
+          : Array.isArray(entry.message.content)
+            ? entry.message.content.filter((part: any) => part?.type === "text").map((part: any) => part.text ?? "").join("")
+            : "";
+        const text = replacePresentedUserMessageText(oldText, cmd.text);
+        const images = Array.isArray(entry.message.content)
+          ? entry.message.content.filter((part: any) => part?.type === "image")
+          : [];
+        await this.rollbackArtifacts(entry.id, session);
+        const navigation = await session.navigateTree(cmd.entryId);
+        if (navigation.cancelled) throw new Error("消息编辑已取消");
+        await workspaceResources(this.opts.workspace, false);
+        workspaceSkillsDirectory(this.opts.workspace);
+        void session.prompt(text, { streamingBehavior: "followUp", ...(images.length ? { images: images as any } : {}) })
           .catch((err: unknown) => this.pushError(err));
         return { accepted: true };
       }
@@ -932,7 +974,6 @@ export class AgentHost {
   private onEvent(e: AgentSessionEvent, source = this.session, workspace = this.opts.workspace, history = this.history): void {
     const sessionId = source?.sessionId ?? history?.getSessionId() ?? "";
     const pushForSession = (event: RuntimeEvent) => this.push(event, sessionId);
-    if (e.type === "agent_start") void this.emitSessions();
     switch (e.type) {
       case "auto_retry_start":
         pushForSession({
@@ -948,6 +989,24 @@ export class AgentHost {
         return;
       case "compaction_end":
         pushForSession({ kind: "compaction", phase: "end", ok: !!e.result, reason: e.reason });
+        return;
+      case "entry_appended":
+        if (e.entry.type === "message" && e.entry.message.role === "user") {
+          const checkpointKey = this.artifactSessionKey(source, history, workspace);
+          this.activeArtifactCheckpoints.set(checkpointKey, e.entry.id);
+          const sessionSnapshots = this.artifactSnapshots.get(checkpointKey) ?? new Map<string, Map<string, ArtifactSnapshot>>();
+          if (!sessionSnapshots.has(e.entry.id)) sessionSnapshots.set(e.entry.id, new Map());
+          this.artifactSnapshots.set(checkpointKey, sessionSnapshots);
+          void this.emitSessions();
+        }
+        pushForSession({ kind: "agent", payload: e as any });
+        return;
+      case "tool_execution_start":
+        if (e.toolName === "write" || e.toolName === "edit") {
+          const checkpoint = this.activeArtifactCheckpoints.get(this.artifactSessionKey(source, history, workspace)) ?? null;
+          this.captureArtifactSnapshot(this.artifactSessionKey(source, history, workspace), checkpoint, e.args, workspace);
+        }
+        pushForSession({ kind: "agent", payload: e as any });
         return;
       case "agent_settled":
         pushForSession({ kind: "agent", payload: e as any });
@@ -970,6 +1029,69 @@ export class AgentHost {
     context.session.dispose();
   }
 
+  private captureArtifactSnapshot(sessionKey: string, checkpoint: string | null, args: any, workspace: string): void {
+    if (!checkpoint) return;
+    const requested = typeof args?.path === "string" ? args.path : typeof args?.file_path === "string" ? args.file_path : "";
+    if (!requested) return;
+    let target: string;
+    try {
+      target = resolveArtifactPathSync(workspace, requested);
+    } catch {
+      return;
+    }
+    const sessionSnapshots = this.artifactSnapshots.get(sessionKey) ?? new Map<string, Map<string, ArtifactSnapshot>>();
+    const snapshots = sessionSnapshots.get(checkpoint) ?? new Map<string, ArtifactSnapshot>();
+    if (snapshots.has(target)) return;
+    try {
+      const stat = statSync(target);
+      if (!stat.isFile()) return;
+      snapshots.set(target, { existed: true, data: readFileSync(target), mode: stat.mode & 0o777 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return;
+      snapshots.set(target, { existed: false });
+    }
+    sessionSnapshots.set(checkpoint, snapshots);
+    this.artifactSnapshots.set(sessionKey, sessionSnapshots);
+  }
+
+  private async rollbackArtifacts(entryId: string, session: AgentSession): Promise<void> {
+    const branch = session.sessionManager.getBranch();
+    const index = branch.findIndex((entry) => entry.id === entryId);
+    if (index < 0) throw new Error("无法找到这条消息之前的文件版本");
+    const workspace = session.sessionManager.getCwd();
+    const sessionKey = this.artifactSessionKey(session, session.sessionManager, workspace);
+    const sessionSnapshots = this.artifactSnapshots.get(sessionKey) ?? new Map<string, Map<string, ArtifactSnapshot>>();
+    const restore = new Map<string, ArtifactSnapshot>();
+    for (const entry of branch.slice(index)) {
+      const snapshots = sessionSnapshots.get(entry.id);
+      if (!snapshots) continue;
+      for (const [file, snapshot] of snapshots) if (!restore.has(file)) restore.set(file, snapshot);
+    }
+    for (const [file, snapshot] of restore) {
+      // Re-resolve every path immediately before touching it. A workspace file
+      // may have been replaced by a symlink since the snapshot was captured.
+      // Never allow rollback to follow that link outside the session workspace.
+      const safeFile = resolveArtifactPathSync(workspace, file);
+      if (path.resolve(safeFile) !== path.resolve(file)) throw new Error("产物路径已被符号链接替换，已停止回退");
+      if (!snapshot.existed) {
+        await fs.rm(safeFile, { force: true });
+        continue;
+      }
+      await fs.mkdir(path.dirname(safeFile), { recursive: true });
+      await fs.writeFile(safeFile, snapshot.data!);
+      if (snapshot.mode !== undefined) await fs.chmod(safeFile, snapshot.mode);
+    }
+  }
+
+  private artifactSessionKey(source: AgentSession | undefined, history: SessionManager | undefined, workspace: string): string {
+    return source?.sessionId ?? history?.getSessionFile() ?? history?.getSessionId() ?? path.resolve(workspace);
+  }
+
+  private clearArtifactState(sessionKey: string): void {
+    this.artifactSnapshots.delete(sessionKey);
+    this.activeArtifactCheckpoints.delete(sessionKey);
+  }
+
   private snapshot(s = this.session, workspace = this.opts.workspace, history = this.history): SessionSnapshot {
     if (!s) {
       return {
@@ -977,7 +1099,7 @@ export class AgentHost {
         sessionPath: history?.getSessionFile(),
         title: history?.getSessionName(),
         workspace,
-        messages: history?.buildSessionContext().messages ?? [],
+        messages: attachSessionEntryIds(history?.buildSessionContext().messages ?? [], history?.buildContextEntries() ?? []),
         thinkingLevel: "off",
         availableThinkingLevels: [],
         isStreaming: false,
@@ -1002,7 +1124,7 @@ export class AgentHost {
     }
     return {
       workspace,
-      messages: s.messages,
+      messages: attachSessionEntryIds(s.messages, s.sessionManager.buildContextEntries()),
       sessionId: s.sessionId,
       sessionPath: s.sessionFile,
       title: s.sessionName,
@@ -1197,6 +1319,45 @@ export class AgentHost {
     this.queue = [];
     for (const envelope of batch) {
       this.opts.send({ kind: "event", envelope });
+    }
+  }
+}
+
+function attachSessionEntryIds(
+  messages: any[],
+  entries: { id: string; type: string; message?: { role?: string; timestamp?: unknown } }[],
+): any[] {
+  const userEntryIds = new Map<string, string[]>();
+  for (const entry of entries) {
+    if (entry.type !== "message" || entry.message?.role !== "user") continue;
+    const key = String(entry.message.timestamp ?? "");
+    userEntryIds.set(key, [...(userEntryIds.get(key) ?? []), entry.id]);
+  }
+  return messages.map((message) => {
+    if (message?.role !== "user") return message;
+    const key = String(message.timestamp ?? "");
+    const entryId = userEntryIds.get(key)?.shift();
+    return entryId ? { ...message, sessionEntryId: entryId } : message;
+  });
+}
+
+function resolveArtifactPathSync(workspace: string, requested: string): string {
+  const root = realpathSync(workspace);
+  let current = path.resolve(root, requested);
+  const suffix: string[] = [];
+  while (true) {
+    try {
+      const resolved = realpathSync(current);
+      const target = path.join(resolved, ...suffix);
+      const relative = path.relative(root, target);
+      if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) throw new Error("文件路径越界");
+      return target;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      const parent = path.dirname(current);
+      if (parent === current) throw error;
+      suffix.unshift(path.basename(current));
+      current = parent;
     }
   }
 }

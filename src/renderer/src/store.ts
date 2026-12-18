@@ -46,6 +46,15 @@ export interface ChatMessage {
   attachments?: AttachmentReference[];
   /** Selected Pi Skills shown by name without rendering their instructions. */
   skills?: string[];
+  /** Pi session entry used to create a new branch when editing this message. */
+  sessionEntryId?: string;
+}
+
+interface EditingMessageState {
+  entryId: string;
+  messageId: string;
+  attachments?: AttachmentReference[];
+  skills?: string[];
 }
 
 export interface ToolState {
@@ -109,10 +118,12 @@ interface Store {
   agentLogo: string | null;
   composerText: string;
   attachments: PickedAttachment[];
+  editingMessage: EditingMessageState | null;
   requestDebug: RequestDebugState;
   permissionMode: PermissionMode;
   workspacePreviewOpen: boolean;
   workspacePreviewFile: string | null;
+  workspacePreviewFileWorkspace: string | null;
   workspacePreviewWidth: number;
   updateStatus: UpdateStatus | null;
 
@@ -122,6 +133,10 @@ interface Store {
   clearRequestDebug: () => Promise<void>;
   openRequestLogFolder: () => Promise<void>;
   send: (text: string, attachments?: PickedAttachment[], skillName?: string) => Promise<boolean>;
+  editMessage: (message: ChatMessage) => void;
+  cancelEditMessage: () => void;
+  sendEditedMessage: (text: string) => Promise<boolean>;
+  copyText: (text: string) => Promise<boolean>;
   pickAttachments: () => Promise<void>;
   removeAttachment: (index: number) => void;
   availableSkills: () => Promise<{ name: string; description: string }[]>;
@@ -137,7 +152,6 @@ interface Store {
   setFontScale: (value: number) => Promise<void>;
   setLanguage: (language: UiLanguage) => Promise<void>;
   openWorkspaceFolder: (path: string) => Promise<void>;
-  openWorkspaceFile: (path: string) => Promise<void>;
   openAttachment: (message: ChatMessage, index: number) => Promise<void>;
   openLibraryFolder: () => Promise<void>;
   resolveApproval: (decision: "allow_once" | "allow_session" | "deny") => Promise<void>;
@@ -228,10 +242,12 @@ export const useStore = create<Store>((set, get) => ({
   agentLogo: null,
   composerText: "",
   attachments: [],
+  editingMessage: null,
   requestDebug: { enabled: false, entries: [], limit: 200 },
   permissionMode: "default",
   workspacePreviewOpen: false,
   workspacePreviewFile: null,
+  workspacePreviewFileWorkspace: null,
   workspacePreviewWidth: initialWorkspacePreviewWidth(),
   updateStatus: null,
 
@@ -271,8 +287,9 @@ export const useStore = create<Store>((set, get) => ({
       case "session_state":
         set((state) => ({
           session: event.state,
+          ...(Array.isArray((event.state as SessionSnapshot).messages) ? { messages: (event.state as SessionSnapshot).messages.map(normalizeMessage) } : {}),
           ...("workspace" in event.state ? { workspace: (event.state as SessionSnapshot).workspace } : {}),
-          ...(("workspace" in event.state && (event.state as SessionSnapshot).workspace !== state.workspace) ? { workspacePreviewFile: null } : {}),
+          ...(("workspace" in event.state && (event.state as SessionSnapshot).workspace !== state.workspace) ? { workspacePreviewFile: null, workspacePreviewFileWorkspace: null } : {}),
           ...(event.state.isStreaming ? {} : { approval: null }),
         }));
         return;
@@ -403,6 +420,7 @@ export const useStore = create<Store>((set, get) => ({
 
   send: async (text, attachments = [], skillName) => {
     if (get().navigationBusy || !get().ready) return false;
+    const beforeSessions = get().sessions;
     set({ error: null, attachments: [] });
     // 先本地回显：用户消息本来要等 pi 跑完第一趟才随事件流回来，
     // 网络差时会有几秒「点了发送却什么都没发生」的空白期
@@ -415,9 +433,13 @@ export const useStore = create<Store>((set, get) => ({
       attachments: attachments.map((item) => ({ name: item.name, path: item.path })),
       skills: skillName ? [skillName] : [],
     };
+    const sentAt = Date.now();
     set((s) => ({
       messages: [...s.messages, local],
       session: s.session ? { ...s.session, isStreaming: true } : s.session,
+      // Move the active conversation to the front immediately. The worker will
+      // publish the authoritative title/count shortly after the prompt starts.
+      sessions: touchSessionSummary(s.sessions, s.session, s.workspace, text, sentAt),
     }));
     try {
       const prompt = buildPromptWithAttachments(text, attachments, skillName);
@@ -429,8 +451,77 @@ export const useStore = create<Store>((set, get) => ({
         messages: s.messages.filter((m) => m.id !== local.id),
         attachments,
         session: s.session ? { ...s.session, isStreaming: false } : s.session,
+        sessions: beforeSessions,
         error: cleanIpcError(err),
       }));
+      return false;
+    }
+  },
+
+  editMessage: (message) => {
+    const entryId = message.sessionEntryId;
+    if (!entryId || get().navigationBusy || get().session?.isStreaming) return;
+    set({
+      editingMessage: {
+        entryId,
+        messageId: message.id,
+        attachments: message.attachments,
+        skills: message.skills,
+      },
+      view: "chat",
+    });
+  },
+
+  cancelEditMessage: () => set({ editingMessage: null }),
+
+  sendEditedMessage: async (text) => {
+    const editingMessage = get().editingMessage;
+    if (!editingMessage || get().navigationBusy || !get().ready || get().session?.isStreaming) return false;
+    const originalMessages = get().messages;
+    const beforeSessions = get().sessions;
+    const targetIndex = originalMessages.findIndex((message) => message.sessionEntryId === editingMessage.entryId);
+    if (targetIndex < 0) {
+      set({ error: "找不到要编辑的消息，请重新打开对话后再试" });
+      return false;
+    }
+    const local: ChatMessage = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      role: "user",
+      content: text,
+      ts: Date.now(),
+      local: true,
+      attachments: editingMessage.attachments,
+      skills: editingMessage.skills,
+    };
+    set((state) => ({
+      messages: [...state.messages.slice(0, targetIndex), local],
+      tools: {},
+      fileChanges: [],
+      session: state.session ? { ...state.session, isStreaming: true } : state.session,
+      sessions: touchSessionSummary(state.sessions, state.session, state.workspace, text, Date.now()),
+      error: null,
+    }));
+    try {
+      await window.refractionAgent.invoke({ type: "prompt.editSend", entryId: editingMessage.entryId, text });
+      set({ editingMessage: null });
+      return true;
+    } catch (err) {
+      set({
+        messages: originalMessages,
+        session: get().session ? { ...get().session!, isStreaming: false } : null,
+        sessions: beforeSessions,
+        error: cleanIpcError(err),
+      });
+      return false;
+    }
+  },
+
+  copyText: async (text) => {
+    try {
+      await window.refractionAgent.invoke({ type: "clipboard.writeText", text });
+      return true;
+    } catch (err) {
+      set({ error: cleanIpcError(err) });
       return false;
     }
   },
@@ -468,7 +559,7 @@ export const useStore = create<Store>((set, get) => ({
       sessions: s.sessions.filter((item) => item.path !== path),
       ...(result.active ? {
         session: result.state, ...transcriptPatch(result.state), streaming: null,
-        approval: null, composerText: "", attachments: [], error: null, notice: null, retryNotice: null,
+        approval: null, composerText: "", attachments: [], editingMessage: null, error: null, notice: null, retryNotice: null,
         view: "chat" as const, settingsOpen: false,
       } : {}),
     }));
@@ -530,10 +621,6 @@ export const useStore = create<Store>((set, get) => ({
     await guarded(() => window.refractionAgent.invoke({ type: "workspace.open", path }));
   },
 
-  openWorkspaceFile: async (path) => {
-    await guarded(() => window.refractionAgent.invoke({ type: "workspace.file.open", path }));
-  },
-
   openAttachment: async (message, index) => {
     const sessionId = get().session?.sessionId;
     const attachment = message.attachments?.[index];
@@ -580,10 +667,10 @@ export const useStore = create<Store>((set, get) => ({
     if (result) set({ permissionMode: result.permissionMode, ...(mode === "full" ? { approval: null } : {}) });
   },
 
-  toggleWorkspacePreview: () => set((state) => ({ workspacePreviewOpen: !state.workspacePreviewOpen, workspacePreviewFile: null })),
-  closeWorkspacePreview: () => set({ workspacePreviewOpen: false, workspacePreviewFile: null }),
-  previewWorkspaceFile: (path) => set({ workspacePreviewOpen: true, workspacePreviewFile: path }),
-  selectWorkspacePreviewFile: (workspacePreviewFile) => set({ workspacePreviewFile }),
+  toggleWorkspacePreview: () => set((state) => ({ workspacePreviewOpen: !state.workspacePreviewOpen, workspacePreviewFile: null, workspacePreviewFileWorkspace: null })),
+  closeWorkspacePreview: () => set({ workspacePreviewOpen: false, workspacePreviewFile: null, workspacePreviewFileWorkspace: null }),
+  previewWorkspaceFile: (path) => set({ workspacePreviewOpen: true, workspacePreviewFile: path, workspacePreviewFileWorkspace: get().workspace }),
+  selectWorkspacePreviewFile: (workspacePreviewFile) => set({ workspacePreviewFile, workspacePreviewFileWorkspace: workspacePreviewFile ? get().workspace : null }),
   setWorkspacePreviewWidth: (width) => {
     const workspacePreviewWidth = Math.round(Math.max(280, Math.min(620, width)));
     try { window.localStorage.setItem("refraction-agent.workspacePreviewWidth", String(workspacePreviewWidth)); } catch { /* Keep this session usable when storage is unavailable. */ }
@@ -722,9 +809,9 @@ function applySession(state: SessionSnapshot) {
   const workspaceChanged = useStore.getState().workspace !== state.workspace;
   useStore.setState({
     session: state, workspace: state.workspace, ...transcriptPatch(state),
-    streaming: null, approval: null, composerText: "", attachments: [], error: null,
+    streaming: null, approval: null, composerText: "", attachments: [], editingMessage: null, error: null,
     notice: null, retryNotice: null, fileChanges: [], view: "chat", settingsOpen: false,
-    ...(workspaceChanged ? { workspacePreviewFile: null } : {}),
+    ...(workspaceChanged ? { workspacePreviewFile: null, workspacePreviewFileWorkspace: null } : {}),
   });
 }
 
@@ -984,9 +1071,34 @@ function normalizeMessage(raw: any): ChatMessage {
     content: user?.text ?? raw?.content ?? "",
     attachments: user?.attachments,
     skills: user?.skills,
+    sessionEntryId: typeof raw?.sessionEntryId === "string" ? raw.sessionEntryId : undefined,
     ts: Number(raw?.timestamp ?? Date.now()),
     stopReason: typeof raw?.stopReason === "string" ? raw.stopReason : undefined,
   };
+}
+
+function touchSessionSummary(
+  sessions: SessionSummary[],
+  session: SessionState | null,
+  workspace: string,
+  text: string,
+  updatedAt: number,
+): SessionSummary[] {
+  const sessionPath = session?.sessionPath;
+  if (!sessionPath) return sessions;
+  const existing = sessions.find((item) => item.path === sessionPath);
+  const fallbackTitle = text.trim().split(/\r?\n/, 1)[0]?.trim().slice(0, 60) || "未命名会话";
+  const title = existing && existing.title !== "未命名会话" ? existing.title : fallbackTitle;
+  const next: SessionSummary = {
+    path: sessionPath,
+    id: existing?.id ?? session.sessionId,
+    title,
+    cwd: existing?.cwd ?? workspace,
+    updatedAt,
+    messageCount: (existing?.messageCount ?? 0) + 1,
+    isStreaming: true,
+  };
+  return [next, ...sessions.filter((item) => item.path !== sessionPath)];
 }
 
 export function extractText(content: unknown): string {

@@ -10,7 +10,7 @@ let cancelled = 0;
 let installs = 0;
 let phase = "downloaded";
 const electron = {
-  app: {}, BrowserWindow: class {}, dialog: {}, nativeImage: {}, shell: {},
+  app: {}, BrowserWindow: class {}, clipboard: { writeText: () => {} }, dialog: {}, nativeImage: {}, shell: {},
   ipcMain: { handle: (_name, callback) => { route = callback; } },
 };
 globalThis.__updateIpcElectron = electron;
@@ -20,7 +20,7 @@ const bundle = await build({
   plugins: [{ name: "electron-test-double", setup(builder) {
     builder.onResolve({ filter: /^electron$/ }, () => ({ path: "electron", namespace: "test-electron" }));
     builder.onLoad({ filter: /.*/, namespace: "test-electron" }, () => ({
-      contents: "export const {app,BrowserWindow,dialog,ipcMain,nativeImage,shell}=globalThis.__updateIpcElectron;",
+      contents: "export const {app,BrowserWindow,clipboard,dialog,ipcMain,nativeImage,shell}=globalThis.__updateIpcElectron;",
       loader: "js",
     }));
   } }],

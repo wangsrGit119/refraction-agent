@@ -33,11 +33,13 @@ export function Sidebar() {
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const groups = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return workspaces.map((group) => {
+    const grouped = workspaces.map((group) => {
       const children = sessions.filter((item) => item.cwd === group.path);
       const matchesGroup = group.name.toLowerCase().includes(query) || (group.isDefault && t("默认工作区").toLowerCase().includes(query));
-      return { ...group, sessions: query && !matchesGroup ? children.filter((item) => item.title.toLowerCase().includes(query)) : children, visible: !query || matchesGroup || children.some((item) => item.title.toLowerCase().includes(query)) };
-    }).filter((group) => group.visible);
+      const orderedChildren = [...children].sort((a, b) => b.updatedAt - a.updatedAt);
+      return { ...group, sessions: query && !matchesGroup ? orderedChildren.filter((item) => item.title.toLowerCase().includes(query)) : orderedChildren, latestAt: children.reduce((latest, item) => Math.max(latest, item.updatedAt), 0), visible: !query || matchesGroup || children.some((item) => item.title.toLowerCase().includes(query)) };
+    });
+    return grouped.filter((group) => group.visible).sort((a, b) => b.latestAt - a.latestAt);
   }, [workspaces, sessions, search, language]);
 
   useEffect(() => {

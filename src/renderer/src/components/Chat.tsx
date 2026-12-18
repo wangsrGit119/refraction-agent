@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import { defaultSchema } from "rehype-sanitize";
 import { extractText, useStore, type ChatMessage, type FileChange, type ToolState } from "../store";
 import { t } from "../i18n";
 import { Icon } from "./Icon";
+import { localFilePath, normalizeLocalFileLinks } from "@shared/file-links";
 
 type Item =
   | { kind: "msg"; ts: number; message: ChatMessage }
@@ -159,9 +160,26 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
   const text = extractText(message.content);
   const attachmentNames = message.attachments ?? [];
   const skillNames = message.skills ?? [];
-  const openWorkspaceFile = useStore((s) => s.openWorkspaceFile);
+  const previewWorkspaceFile = useStore((s) => s.previewWorkspaceFile);
   const openAttachment = useStore((s) => s.openAttachment);
+  const editMessage = useStore((s) => s.editMessage);
+  const editingMessage = useStore((s) => s.editingMessage);
+  const copyText = useStore((s) => s.copyText);
+  const isStreaming = useStore((s) => s.session?.isStreaming ?? false);
+  const [copied, setCopied] = useState(false);
   const failed = !isUser && (message.stopReason === "error" || message.stopReason === "aborted");
+
+  if (isUser && editingMessage?.messageId === message.id) {
+    return <InlineMessageEditor message={message} onCancel={() => useStore.getState().cancelEditMessage()} />;
+  }
+
+  async function copyMessage() {
+    if (!text) return;
+    const copied = await copyText(text);
+    if (!copied) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
+  }
 
   // 出错时 pi 发的是一条 content 为空的 assistant 消息。
   // 直接 return null 的话界面上什么都没有，用户只会觉得「发了没反应」。
@@ -184,7 +202,8 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
   return (
     <div className={`msg ${isUser ? "user" : "assistant"}`}>
       <div className="avatar">{isUser ? t("你", "You") : <AgentFace />}</div>
-      <div className="body">
+      <div className="msg-content-column">
+        <div className="body">
         {isUser ? (
           <>
             {text && <p className="plain">{text}</p>}
@@ -209,23 +228,15 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
           </>
         ) : (
           <div className="markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSchema]]} components={{
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[normalizeLocalFileLinks, [rehypeSanitize, markdownSchema]]}
+              urlTransform={(value, key) => key === "href" && localFilePath(value) !== null ? value : defaultUrlTransform(value)} components={{
               a: ({ href, children }) => {
                 const external = !!href && /^(https?:|mailto:)/i.test(href);
-                const workspaceFile = !!href && !external && !href.startsWith("#");
-                return <a className={workspaceFile ? "workspace-file-link" : undefined} href={href} target={external ? "_blank" : undefined} rel={external ? "noreferrer" : undefined} onClick={(event) => {
-                  if (!href || href.startsWith("#") || external) return;
+                const filePath = href ? localFilePath(href) : null;
+                return <a className={filePath ? "workspace-file-link" : undefined} href={href} target={external ? "_blank" : undefined} rel={external ? "noreferrer" : undefined} onClick={(event) => {
+                  if (!filePath) return;
                   event.preventDefault();
-                  let filePath = href;
-                  if (href.startsWith("file://")) {
-                    try {
-                      filePath = decodeURIComponent(new URL(href).pathname);
-                      if (/^\/[a-z]:\//i.test(filePath)) filePath = filePath.slice(1);
-                    } catch { /* Keep the original path for a useful open error. */ }
-                  } else {
-                    try { filePath = decodeURIComponent(filePath); } catch { /* Keep literal percent sequences as-is. */ }
-                  }
-                  void openWorkspaceFile(filePath.split(/[?#]/, 1)[0]);
+                  previewWorkspaceFile(filePath);
                 }}>{children}</a>;
               },
             }}>
@@ -234,9 +245,72 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
             {streaming && <span className="caret" />}
           </div>
         )}
+        </div>
+        <MessageActions
+          copied={copied}
+          onCopy={() => void copyMessage()}
+          onEdit={isUser && message.sessionEntryId && !isStreaming ? () => editMessage(message) : undefined}
+        />
       </div>
     </div>
   );
+}
+
+function InlineMessageEditor({ message, onCancel }: { message: ChatMessage; onCancel: () => void }) {
+  const sendEditedMessage = useStore((s) => s.sendEditedMessage);
+  const openAttachment = useStore((s) => s.openAttachment);
+  const [text, setText] = useState(extractText(message.content));
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.setSelectionRange(input.current.value.length, input.current.value.length);
+  }, []);
+
+  async function submit() {
+    const value = text.trim();
+    if (!value || busy) return;
+    setBusy(true);
+    const accepted = await sendEditedMessage(value);
+    if (!accepted) setBusy(false);
+  }
+
+  return <div className="msg user message-editing">
+    <div className="avatar">{t("你", "You")}</div>
+    <div className="msg-content-column">
+      <div className="inline-message-editor">
+        <textarea
+          ref={input}
+          value={text}
+          rows={Math.min(6, Math.max(2, text.split(/\r\n|\r|\n/).length))}
+          disabled={busy}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { event.preventDefault(); onCancel(); }
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); }
+          }}
+        />
+        {message.attachments?.length ? <div className="inline-edit-attachments">
+          {message.attachments.map((attachment, index) => <button type="button" className="msg-attachment msg-attachment-open" key={`${attachment.path}-${index}`} onClick={() => void openAttachment(message, index)} title={t(`使用系统应用打开 ${attachment.name}`, `Open ${attachment.name} with the default application`)}><Icon name="file" size={12} /><span>{attachment.name}</span></button>)}
+        </div> : null}
+        <div className="inline-edit-footer">
+          <span>{t("编辑后将从此处重新开始对话，产物也将回退至此信息前版本", "Editing restarts the conversation here and restores artifacts to the version before this message.")}</span>
+          <button type="button" className="inline-edit-cancel" disabled={busy} onClick={onCancel}>{t("取消", "Cancel")}</button>
+          <button type="button" className="inline-edit-submit" disabled={busy || !text.trim()} onClick={() => void submit()}>{busy ? t("发送中…", "Sending…") : t("重新发送", "Resend")}</button>
+        </div>
+      </div>
+    </div>
+  </div>;
+}
+
+function MessageActions({ copied, onCopy, onEdit }: { copied: boolean; onCopy: () => void; onEdit?: () => void }) {
+  return <div className="message-actions">
+    <button type="button" className="message-action" onClick={onCopy} title={copied ? t("已复制", "Copied") : t("复制消息", "Copy message")} aria-label={copied ? t("已复制", "Copied") : t("复制消息", "Copy message")}>
+      <Icon name={copied ? "check" : "copy"} size={13} />
+    </button>
+    {onEdit && <button type="button" className="message-action" onClick={onEdit} title={t("编辑并重新发送", "Edit and resend")} aria-label={t("编辑并重新发送", "Edit and resend")}><Icon name="edit" size={13} /></button>}
+  </div>;
 }
 
 function AgentFace() {
