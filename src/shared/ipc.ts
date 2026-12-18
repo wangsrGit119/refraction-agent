@@ -242,7 +242,7 @@ export interface WorkspaceFilePreview {
   message?: string;
 }
 
-export const DEFAULT_AGENT_NAME = "折光";
+export const DEFAULT_AGENT_NAME = "Zheguang";
 export type UiLanguage = "zh-CN" | "en";
 export const DEFAULT_DASHBOARD_FILE = "personal-dashboard.html";
 

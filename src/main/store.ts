@@ -31,6 +31,11 @@ export class Store {
   async load(): Promise<void> {
     try {
       this.config = JSON.parse(fs.readFileSync(this.configPath, "utf8")) as Persisted;
+      // Migrate the former built-in Chinese display name while preserving custom names.
+      if (this.config.agentName === "折光") {
+        this.config.agentName = DEFAULT_AGENT_NAME;
+        this.saveConfig();
+      }
     } catch {
       this.config = {};
     }

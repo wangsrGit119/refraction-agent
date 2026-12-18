@@ -50,7 +50,7 @@ try {
   assert.equal(listed.find((skill) => skill.name === "web-design-guidelines").enabled, false, "Existing disabled Skill preferences must be preserved");
   const guidelinePath = listed.find((skill) => skill.name === "web-design-guidelines").path;
   assert.match(await readFile(path.join(path.dirname(guidelinePath), "references/command.md"), "utf8"), /Web Interface Guidelines/);
-  assert.match(host.session._expandSkillCommand("/skill:frontend-design"), /For Refraction Agent, default to a restrained black, white, and gray palette/);
+  assert.match(host.session._expandSkillCommand("/skill:frontend-design"), /For Zheguang, default to a restrained black, white, and gray palette/);
   const skillSettings = JSON.parse(await readFile(path.join(agentDir, "skill-preferences.json"), "utf8"));
   assert.deepEqual(Object.keys(skillSettings), ["enabled"], "Skills preferences use the current direct configuration format");
   await assert.rejects(host.handle({ type: "skill.remove", name: "frontend-design" }), /内置 Skill 不能删除/);

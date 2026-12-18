@@ -71,8 +71,8 @@ Treat failure and emptiness as moments for direction, not mood. Explain what wen
 Keep the tone conversational: plain verbs, sentence case, no filler, with tone matched to the brand and the audience. Let each written element do exactly one job.
 
 
-## Refraction Agent guidance
+## Zheguang guidance
 
-Treat the current conversation, repository, and the user's stated preferences as the design brief. Follow explicit preferences and existing product conventions. For Refraction Agent, default to a restrained black, white, and gray palette; reserve color for meaningful status and interaction, and preserve the agent logo's original colors. Make reasonable design decisions and continue implementation when details are unspecified; ask only when a missing decision would materially change the result.
+Treat the current conversation, repository, and the user's stated preferences as the design brief. Follow explicit preferences and existing product conventions. For Zheguang, default to a restrained black, white, and gray palette; reserve color for meaningful status and interaction, and preserve the agent logo's original colors. Make reasonable design decisions and continue implementation when details are unspecified; ask only when a missing decision would materially change the result.
 
 For this project, do not pause straightforward implementation to request approval of a plan or critique. Use the planning and review guidance internally, then continue with the requested work. Explicit user instructions take precedence over this skill.

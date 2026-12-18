@@ -1,10 +1,10 @@
 # Third-party notices / 第三方致谢
 
-Refraction Agent uses the open-source projects below. Their names, copyrights, and license terms remain with their respective authors. The repository does not claim affiliation with any listed project. This file records direct runtime and build dependencies plus bundled third-party Skills; transitive dependencies may have their own notices in `node_modules` and in published package archives.
+Zheguang uses the open-source projects below. Their names, copyrights, and license terms remain with their respective authors. The repository does not claim affiliation with any listed project. This file records direct runtime and build dependencies plus bundled third-party Skills; transitive dependencies may have their own notices in `node_modules` and in published package archives.
 
-折光使用了下列开源项目和随应用提供的第三方 Skills。项目名称、版权和许可证条款仍归各自作者所有；本项目不代表与这些项目存在官方关联。本文件记录直接运行时、构建依赖和内置 Skills；传递依赖可能有自己的 notices，发布时应同时保留依赖包中的许可文件。
+Zheguang 使用了下列开源项目和随应用提供的第三方 Skills。项目名称、版权和许可证条款仍归各自作者所有；本项目不代表与这些项目存在官方关联。本文件记录直接运行时、构建依赖和内置 Skills；传递依赖可能有自己的 notices，发布时应同时保留依赖包中的许可文件。
 
-| Component | Use in Refraction Agent | License | Source |
+| Component | Use in Zheguang | License | Source |
 | --- | --- | --- | --- |
 | [Pi coding agent](https://github.com/earendil-works/pi) (`@earendil-works/pi-coding-agent`) | Agent session/runtime, streaming model calls, tools, and Skills loading | MIT | [source](https://github.com/earendil-works/pi/tree/main/packages/coding-agent) |
 | [Anthropic frontend-design Skill](https://github.com/anthropics/skills/tree/c82f95b/skills/frontend-design) | Bundled UI design guidance | Apache-2.0 | [source at c82f95b](https://github.com/anthropics/skills/tree/c82f95b/skills/frontend-design); license included beside the Skill |
@@ -26,12 +26,12 @@ Refraction Agent uses the open-source projects below. Their names, copyrights, a
 
 ## Pi attribution / Pi 致谢
 
-Pi is the central agent engine used by this application. Refraction Agent supplies the Electron shell, workspace UI, local file and memory integration, approval settings, and project-specific wiring around that engine. We thank the Pi maintainers and contributors for releasing and maintaining the runtime under the MIT License. Please see the linked Pi repository for its current copyright and license text.
+Pi is the central agent engine used by this application. Zheguang supplies the Electron shell, workspace UI, local file and memory integration, approval settings, and project-specific wiring around that engine. We thank the Pi maintainers and contributors for releasing and maintaining the runtime under the MIT License. Please see the linked Pi repository for its current copyright and license text.
 
-Pi 是本项目使用的核心 Agent 引擎。折光在其基础上提供 Electron 桌面壳、工作区界面、本地文件和记忆集成、授权设置以及项目专属连接逻辑。感谢 Pi 的维护者和贡献者在 MIT 许可证下发布并维护该运行时；具体版权和许可证文本请以 Pi 仓库中的最新内容为准。
+Pi 是Zheguang 使用的核心 Agent 引擎。折光在其基础上提供 Electron 桌面壳、工作区界面、本地文件和记忆集成、授权设置以及项目专属连接逻辑。感谢 Pi 的维护者和贡献者在 MIT 许可证下发布并维护该运行时；具体版权和许可证文本请以 Pi 仓库中的最新内容为准。
 
 ## License handling / 许可证说明
 
-Third-party licenses above apply to the corresponding dependencies. Refraction Agent itself is released under the MIT License (see `LICENSE`). When distributing builds, keep the dependency licenses and notices required by their terms.
+Third-party licenses above apply to the corresponding dependencies. Zheguang itself is released under the MIT License (see `LICENSE`). When distributing builds, keep the dependency licenses and notices required by their terms.
 
 上表许可证只适用于对应依赖。折光本身采用 MIT 许可证，见根目录 `LICENSE`。发布版本时，请按依赖许可证要求一并保留许可文本和 notices。

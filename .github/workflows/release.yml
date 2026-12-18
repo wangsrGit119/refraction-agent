@@ -139,4 +139,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" --verify-tag --title "折光 $TAG" --generate-notes release/*
+          gh release create "$TAG" --verify-tag --title "Zheguang $TAG" --generate-notes release/*

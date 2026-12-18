@@ -6,7 +6,7 @@ const dirname = path.dirname(fileURLToPath(import.meta.url));
 const windowControlChannel = "refraction-agent:window-control";
 const windowStateChannel = "refraction-agent:window-state";
 
-export function createWindow(title = "折光", iconPath?: string): BrowserWindow {
+export function createWindow(title = "Zheguang", iconPath?: string): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 840,

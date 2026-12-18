@@ -1,9 +1,9 @@
 {
   "name": "refraction-agent",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "private": true,
   "type": "module",
-  "description": "Customizable personal desktop AI agent",
+  "description": "Zheguang — your private AI workspace",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -23,7 +23,7 @@
   },
   "build": {
     "appId": "com.personal.agent.desktop",
-    "productName": "折光",
+    "productName": "Zheguang",
     "directories": {
       "output": "release",
       "buildResources": "resources"
@@ -50,7 +50,7 @@
         "to": "builtin-skills"
       }
     ],
-    "artifactName": "${name}-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Zheguang-${version}-${os}-${arch}.${ext}",
     "publish": [
       {
         "provider": "github",

@@ -238,7 +238,7 @@ export const useStore = create<Store>((set, get) => ({
   globalSkills: [],
   skillDirectory: "",
   skillDiagnostics: [],
-  agentName: "折光",
+  agentName: "Zheguang",
   agentLogo: null,
   composerText: "",
   attachments: [],
@@ -388,7 +388,7 @@ export const useStore = create<Store>((set, get) => ({
     set({
       ready: true,
       workspace: data.workspace,
-      agentName: data.agentName || "折光",
+      agentName: data.agentName || "Zheguang",
       agentLogo: data.agentLogo ?? null,
       defaultWorkspace: data.defaultWorkspace,
       fontScale: data.fontScale ?? 100,

@@ -42,6 +42,6 @@ When a user provides a file or pattern argument:
 If no files are specified and the user asks to review this app, inspect the current workspace and relevant UI files changed in the task. Ask only if the target project or review scope is genuinely unclear.
 
 
-## Refraction Agent usage
+## Zheguang usage
 
-When the user asks to review Refraction Agent's interface without naming files, use the current workspace's renderer UI and the files relevant to the request as the review scope. Read the bundled `references/command.md`; do not fetch rules from the network.
+When the user asks to review Zheguang's interface without naming files, use the current workspace's renderer UI and the files relevant to the request as the review scope. Read the bundled `references/command.md`; do not fetch rules from the network.

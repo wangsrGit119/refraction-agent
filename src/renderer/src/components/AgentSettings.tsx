@@ -49,7 +49,7 @@ export function AgentSettings() {
           {logo && <button className="ghost" type="button" disabled={logoBusy} onClick={() => { setLogoBusy(true); void resetLogo().then(() => setLogoMessage("已恢复默认 Logo")).finally(() => setLogoBusy(false)); }}>{t("恢复默认", "Restore default")}</button>}
         </div>
       </section>
-      <div className="agent-preview"><span>{t("预览", "Preview")}</span><div className="agent-preview-message"><span className="agent-name-avatar">{logo ? <img src={logo} alt="" /> : <Icon name="spark" size={18} />}</span><p>{t("你好，我是", "Hello, I'm ")}<strong>{name.trim() || "折光"}</strong>{t("。今天想一起完成什么？", ". What would you like to work on today?")}</p></div></div>
+      <div className="agent-preview"><span>{t("预览", "Preview")}</span><div className="agent-preview-message"><span className="agent-name-avatar">{logo ? <img src={logo} alt="" /> : <Icon name="spark" size={18} />}</span><p>{t("你好，我是", "Hello, I'm ")}<strong>{name.trim() || "Zheguang"}</strong>{t("。今天想一起完成什么？", ". What would you like to work on today?")}</p></div></div>
     </div>
   </section>;
 }
