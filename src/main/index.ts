@@ -2,6 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, Menu, nativeImage } from "electron";
 import { registerIpc } from "./ipc.js";
+import { BrowseManager } from "./browse.js";
 import { Store } from "./store.js";
 import { resolveWorkerPath, Supervisor } from "./supervisor.js";
 import { UpdateManager } from "./updater.js";
@@ -14,6 +15,7 @@ const dirname = path.dirname(fileURLToPath(import.meta.url));
 if (app.isPackaged) app.setPath("userData", path.join(app.getPath("appData"), "refraction-agent"));
 
 const store = new Store();
+const browseManager = new BrowseManager(app.getPath("userData"), () => store.browseEnabled);
 let supervisor: Supervisor | null = null;
 let updateManager: UpdateManager | null = null;
 let win: BrowserWindow | null = null;
@@ -31,6 +33,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     await store.load();
+    const browseExecutable = await browseManager.executable();
+    if (store.browseEnabled && !browseExecutable) store.setBrowseEnabled(false);
     app.setName(store.agentName);
 
     // REFRACTION_AGENT_DIR / REFRACTION_AGENT_WORKSPACE 用于端到端测试与多套配置隔离，
@@ -51,6 +55,10 @@ if (!app.requestSingleInstanceLock()) {
       libraryDir,
       apiKeys: store.getCredentials(),
       version: app.getVersion(),
+      browseEnabled: store.browseEnabled,
+      browseExecutable,
+      browseDataDir: browseManager.dataDirectory,
+      mcpServers: store.getMcpServers(),
     });
 
     supervisor.onEvent((envelope) => {
@@ -74,7 +82,7 @@ if (!app.requestSingleInstanceLock()) {
       if (status.phase === "error") supervisor?.cancelUpdatePreparation();
       if (win && !win.isDestroyed()) win.webContents.send("refraction-agent:update", status);
     } });
-    registerIpc(store, supervisor, () => win, updateManager);
+    registerIpc(store, supervisor, () => win, updateManager, browseManager);
     // Startup check only announces availability; downloads and installation stay user-triggered.
     void updateManager.check();
   });
@@ -85,6 +93,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on("before-quit", () => {
     updateManager?.dispose();
+    browseManager.dispose();
     supervisor?.dispose();
   });
 }

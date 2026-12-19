@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import {
   createAgentSessionServices,
   createAgentSessionFromServices,
+  createMcpExtension,
   SessionManager,
   SettingsManager,
   ModelRuntime,
@@ -31,6 +32,7 @@ import type {
   PermissionMode,
   ThinkingLevel,
   WorkerOutbound,
+  McpServerDefinition,
 } from "@shared/ipc";
 import { approvalExtension, approvalKey, canReuseApproval, type ApprovalRequest } from "./approval.js";
 import { presentUserMessage, replacePresentedUserMessageText } from "@shared/attachments";
@@ -56,6 +58,10 @@ export interface HostOptions {
   builtinSkillsDir?: string;
   libraryDir?: string;
   version?: string;
+  browseEnabled?: boolean;
+  browseExecutable?: string;
+  browseDataDir?: string;
+  mcpServers?: McpServerDefinition[];
   send: (msg: WorkerOutbound) => void;
 }
 
@@ -112,6 +118,9 @@ export class AgentHost {
   private disabledProviders = new Set<string>();
   private requestDebug: RequestDebugState = { enabled: false, entries: [], limit: 200 };
   private permissionMode: PermissionMode = "default";
+  private browseEnabled: boolean;
+  private browseExecutable?: string;
+  private mcpServers: McpServerDefinition[];
   private requestLogFile: RequestLogFile;
 
   constructor(private readonly opts: HostOptions) {
@@ -122,6 +131,9 @@ export class AgentHost {
     });
     this.requestDebug.logFile = this.requestLogFile.file;
     this.apiKeys = { ...opts.apiKeys };
+    this.browseEnabled = opts.browseEnabled === true;
+    this.browseExecutable = opts.browseExecutable;
+    this.mcpServers = structuredClone(opts.mcpServers ?? []);
     this.memory = {
       globalFile: path.join(opts.agentDir, "..", "memory", "MEMORY.md"),
       workspaceFile: path.join(opts.workspace, WORKSPACE_AGENT_DIR, "MEMORY.md"),
@@ -248,6 +260,33 @@ export class AgentHost {
           ] : []),
         ],
         extensionFactories: [
+          ...(this.browseEnabled && this.browseExecutable || this.mcpServers.some((server) => server.enabled) ? [createMcpExtension({
+            loadConfig: () => ({
+              servers: [
+                ...(this.browseEnabled && this.browseExecutable ? [{
+                  name: "browse",
+                  config: {
+                    command: this.browseExecutable,
+                    args: ["mcp", "--tools", "plain"],
+                    env: {
+                      OPENCODE_BROWSER_AUTO_UPDATE: "off",
+                      ...(this.opts.browseDataDir ? browseEnvironment(this.opts.browseDataDir) : {}),
+                    },
+                    exposure: "direct",
+                  },
+                  source: "Zheguang built-in Browse",
+                  scope: "global" as const,
+                }] : []),
+                ...this.mcpServers.filter((server) => server.enabled).map((server) => ({
+                  name: server.name,
+                  config: server.config as any,
+                  source: "Zheguang MCP manager",
+                  scope: "global" as const,
+                })),
+              ],
+              errors: [],
+            }),
+          })] : []),
           memoryContextExtension(memory, workspace, (error) => this.push({
             kind: "error", code: "E_CONFIG", message: error instanceof Error ? error.message : String(error), retryable: false,
           }, sessionId)),
@@ -266,9 +305,9 @@ export class AgentHost {
    * 删除渠道靠 unregisterProvider 清不掉已加载的配置层，重建才是彻底的办法。
    * 会话历史在 JSONL 里，按原路径重开即可无损恢复。
    */
-  private async rebuildRuntime(): Promise<void> {
+  private async rebuildRuntime(sessionPathOverride?: string): Promise<void> {
     this.assertNoRunningSessions();
-    const sessionPath = this.session?.sessionFile ?? this.history?.getSessionFile();
+    const sessionPath = sessionPathOverride ?? this.session?.sessionFile ?? this.history?.getSessionFile();
     this.sessionAllowed.clear();
     this.cancelApprovals();
     this.unsub?.();
@@ -346,6 +385,47 @@ export class AgentHost {
         const running = this.session && (this.session.isStreaming || this.session.isRetrying || this.session.isCompacting);
         const backgroundRunning = [...this.suspendedSessions.values()].some(({ session }) => session.isStreaming || session.isRetrying || session.isCompacting);
         return { idle: !running && !backgroundRunning };
+      }
+      case "mcp.browse.configure": {
+        this.assertNoRunningSessions();
+        if (cmd.enabled && (!cmd.executable || !path.isAbsolute(cmd.executable))) {
+          throw new Error("启用 Browse 前需要安装有效的本地 MCP 服务");
+        }
+        const previous = { enabled: this.browseEnabled, executable: this.browseExecutable };
+        const sessionPath = this.session?.sessionFile ?? this.history?.getSessionFile();
+        this.browseEnabled = cmd.enabled;
+        this.browseExecutable = cmd.enabled ? cmd.executable : undefined;
+        try {
+          await this.rebuildRuntime(sessionPath);
+        } catch (error) {
+          this.browseEnabled = previous.enabled;
+          this.browseExecutable = previous.executable;
+          try {
+            await this.rebuildRuntime(sessionPath);
+          } catch (restoreError) {
+            throw new Error(`Browse 配置失败，且旧运行时恢复失败：${restoreError instanceof Error ? restoreError.message : String(restoreError)}`);
+          }
+          throw error;
+        }
+        return { enabled: this.browseEnabled };
+      }
+      case "mcp.servers.configure": {
+        this.assertNoRunningSessions();
+        const previous = structuredClone(this.mcpServers);
+        const sessionPath = this.session?.sessionFile ?? this.history?.getSessionFile();
+        this.mcpServers = structuredClone(cmd.servers);
+        try {
+          await this.rebuildRuntime(sessionPath);
+        } catch (error) {
+          this.mcpServers = previous;
+          try {
+            await this.rebuildRuntime(sessionPath);
+          } catch (restoreError) {
+            throw new Error(`MCP 配置失败，且旧运行时恢复失败：${restoreError instanceof Error ? restoreError.message : String(restoreError)}`);
+          }
+          throw error;
+        }
+        return { configured: this.mcpServers.length };
       }
       case "bootstrap":
         return {
@@ -764,8 +844,8 @@ export class AgentHost {
       services,
       sessionManager,
       tools: process.platform === "win32"
-        ? ["read", "powershell", "edit", "write", "memory"]
-        : ["read", "bash", "edit", "write", "memory"],
+        ? ["read", "powershell", "edit", "write", "memory", ...this.activeMcpToolPatterns()]
+        : ["read", "bash", "edit", "write", "memory", ...this.activeMcpToolPatterns()],
       customTools: [memoryTool(this.memory)],
     });
 
@@ -1027,6 +1107,14 @@ export class AgentHost {
     this.suspendedSessions.delete(key);
     context.unsub?.();
     context.session.dispose();
+  }
+
+  private activeMcpToolPatterns(): string[] {
+    const names = [
+      ...(this.browseEnabled ? ["browse"] : []),
+      ...this.mcpServers.filter((server) => server.enabled).map((server) => server.name),
+    ];
+    return [...new Set(names.map((name) => `mcp__${name.replace(/[^A-Za-z0-9_]/g, "_")}__*`))];
   }
 
   private captureArtifactSnapshot(sessionKey: string, checkpoint: string | null, args: any, workspace: string): void {
@@ -1370,4 +1458,16 @@ function hashDir(cwd: string): string {
   let h = 0;
   for (let i = 0; i < cwd.length; i++) h = (Math.imul(31, h) + cwd.charCodeAt(i)) | 0;
   return `ws-${Math.abs(h).toString(36)}`;
+}
+
+function browseEnvironment(root: string): Record<string, string> {
+  return {
+    HOME: root,
+    USERPROFILE: root,
+    APPDATA: path.join(root, "AppData", "Roaming"),
+    LOCALAPPDATA: path.join(root, "AppData", "Local"),
+    XDG_CONFIG_HOME: path.join(root, ".config"),
+    XDG_DATA_HOME: path.join(root, ".local", "share"),
+    XDG_STATE_HOME: path.join(root, ".local", "state"),
+  };
 }

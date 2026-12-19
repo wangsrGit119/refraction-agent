@@ -64,7 +64,7 @@ export function App() {
   const heading = session?.title;
   const displayedWorkspace = view === "dashboard" ? defaultWorkspace : workspace;
   const welcome = messages.length === 0 && !streaming && !session?.isStreaming;
-  const pageTitle = view === "dashboard" ? t("工作台") : view === "library" ? t("资料库") : view === "skills" ? "Skills" : view === "models" ? `${t("设置")} / ${t("模型与渠道")}` : view === "logs" ? `${t("设置")} / ${t("请求日志")}` : view === "agent" ? `${t("设置")} / ${t("智能体资料")}` : view === "workspace-settings" ? `${t("设置")} / ${t("工作区")}` : view === "appearance-settings" ? `${t("设置")} / ${t("显示与字体")}` : heading || t("对话");
+  const pageTitle = view === "dashboard" ? t("工作台") : view === "library" ? t("资料库") : view === "skills" ? t("Skills 与 MCP", "Skills & MCP") : view === "models" ? `${t("设置")} / ${t("模型与渠道")}` : view === "logs" ? `${t("设置")} / ${t("请求日志")}` : view === "agent" ? `${t("设置")} / ${t("智能体资料")}` : view === "workspace-settings" ? `${t("设置")} / ${t("工作区")}` : view === "appearance-settings" ? `${t("设置")} / ${t("显示与字体")}` : heading || t("对话");
 
   return (
     <div className={`app ${isWindows ? "is-windows" : ""}`}>

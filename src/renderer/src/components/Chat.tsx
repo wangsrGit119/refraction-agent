@@ -322,6 +322,7 @@ function ToolCard({ tool }: { tool: ToolState }) {
   const [open, setOpen] = useState(false);
   const duration = tool.endedAt ? `${((tool.endedAt - tool.startedAt) / 1000).toFixed(1)}s` : "…";
   const resultText = extractText(tool.result);
+  const resultImages = extractImages(tool.result);
   const details = fileToolDetails(tool);
   const summary = details ? `${details.path} · ${details.progress}` : summarize(tool.args);
 
@@ -342,10 +343,33 @@ function ToolCard({ tool }: { tool: ToolState }) {
           {!details && <pre className="tool-args">{safeJson(tool.args)}</pre>}
           {tool.progress && <pre className="tool-out">{tool.progress}</pre>}
           {resultText && <pre className="tool-out">{resultText.slice(0, 8000)}</pre>}
+          {resultImages.map((image, index) => <img className="tool-result-image" key={index} src={`data:${image.mimeType};base64,${image.data}`} alt={t("浏览器工具截图", "Browser tool screenshot")} />)}
         </div>
       )}
     </div>
   );
+}
+
+function extractImages(value: unknown): { data: string; mimeType: string }[] {
+  if (!Array.isArray(value)) {
+    if (!value || typeof value !== "object") return [];
+    const object = value as Record<string, unknown>;
+    if (Array.isArray(object.content)) return extractImages(object.content);
+    return [];
+  }
+  const images: { data: string; mimeType: string }[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const part = item as Record<string, unknown>;
+    if (part.type === "image" && typeof part.data === "string" && part.data.length <= 16_000_000 && typeof part.mimeType === "string" && /^image\/(?:png|jpeg|webp|gif)$/.test(part.mimeType)) {
+      images.push({ data: part.data, mimeType: part.mimeType });
+      if (images.length >= 4) break;
+    } else if (Array.isArray(part.content)) {
+      images.push(...extractImages(part.content).slice(0, 4 - images.length));
+      if (images.length >= 4) break;
+    }
+  }
+  return images;
 }
 
 function fileToolDetails(tool: ToolState): { path: string; progress: string; count: string; preview?: string } | null {

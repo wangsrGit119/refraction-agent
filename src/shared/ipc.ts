@@ -29,6 +29,21 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("update.openRelease") }),
   // Main-only handshake that checks every session before installing an app update.
   z.object({ type: z.literal("runtime.checkIdle") }),
+  z.object({ type: z.literal("mcp.browse.status") }),
+  z.object({ type: z.literal("mcp.browse.setEnabled"), enabled: z.boolean() }),
+  z.object({ type: z.literal("mcp.browse.install") }),
+  z.object({ type: z.literal("mcp.browse.checkUpdate") }),
+  z.object({ type: z.literal("mcp.browse.pair.start") }),
+  z.object({ type: z.literal("mcp.browse.pair.stop") }),
+  z.object({ type: z.literal("mcp.browse.openExtension") }),
+  z.object({ type: z.literal("mcp.browse.uninstall") }),
+  z.object({ type: z.literal("mcp.servers.list") }),
+  z.object({ type: z.literal("mcp.servers.import") }),
+  z.object({ type: z.literal("mcp.servers.setEnabled"), name: z.string().min(1), enabled: z.boolean() }),
+  z.object({ type: z.literal("mcp.servers.remove"), name: z.string().min(1) }),
+  // Main-to-worker control; renderer calls are rejected in the main process.
+  z.object({ type: z.literal("mcp.browse.configure"), enabled: z.boolean(), executable: z.string().optional() }),
+  z.object({ type: z.literal("mcp.servers.configure"), servers: z.array(z.object({ name: z.string(), config: z.record(z.string(), z.unknown()), enabled: z.boolean() })).max(100) }),
   z.object({ type: z.literal("skill.list") }),
   z.object({ type: z.literal("skill.available") }),
   z.object({ type: z.literal("skill.import") }),
@@ -202,6 +217,39 @@ export interface SkillListResult {
   directory: string;
 }
 
+export interface McpBrowseStatus {
+  installed: boolean;
+  version?: string;
+  enabled: boolean;
+  busy: boolean;
+  relayRunning: boolean;
+  pairedBrowsers: string[];
+  pairingActive?: boolean;
+  pairingCode?: string;
+  diagnostic?: string;
+}
+
+export interface McpBrowseUpdateInfo {
+  installedVersion?: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+}
+
+export interface McpServerDefinition {
+  name: string;
+  config: Record<string, unknown>;
+  enabled: boolean;
+}
+
+export interface McpServerSummary {
+  name: string;
+  transport: "stdio" | "http";
+  enabled: boolean;
+  description?: string;
+  command?: string;
+  url?: string;
+}
+
 export interface PickedAttachment {
   name: string;
   path: string;
@@ -311,7 +359,7 @@ export interface Envelope {
 
 /** worker ←→ main 的内部消息 */
 export type WorkerInbound =
-  | { kind: "init"; agentDir: string; workspace: string; apiKeys: Record<string, string>; builtinSkillsDir?: string; libraryDir?: string; version?: string }
+  | { kind: "init"; agentDir: string; workspace: string; apiKeys: Record<string, string>; builtinSkillsDir?: string; libraryDir?: string; version?: string; browseEnabled?: boolean; browseExecutable?: string; browseDataDir?: string; mcpServers?: McpServerDefinition[] }
   | { kind: "cmd"; id: string; command: Command; payload?: unknown }
   | { kind: "approval"; requestId: string; decision: "allow_once" | "allow_session" | "deny" };
 

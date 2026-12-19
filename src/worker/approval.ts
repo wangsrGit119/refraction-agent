@@ -42,6 +42,24 @@ const DANGEROUS_POWERSHELL = [
 ];
 
 const READ_ONLY = new Set(["read", "ls", "grep", "find"]);
+const BROWSE_READ_ONLY = new Set(["snapshot", "status"]);
+let browseCallQueue: Promise<void> = Promise.resolve();
+const browseCallReleases = new Map<string, () => void>();
+
+async function acquireBrowseCall(toolCallId: string): Promise<void> {
+  const previous = browseCallQueue;
+  let release!: () => void;
+  browseCallQueue = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  browseCallReleases.set(toolCallId, release);
+}
+
+function releaseBrowseCall(toolCallId: string): void {
+  const release = browseCallReleases.get(toolCallId);
+  if (!release) return;
+  browseCallReleases.delete(toolCallId);
+  release();
+}
 
 /** A session grant is limited to the same tool call and arguments. */
 export function approvalKey(toolName: string, input: unknown): string {
@@ -83,6 +101,10 @@ async function resolveExistingParent(target: string): Promise<string> {
 }
 
 export async function classify(toolName: string, input: any, cwd: string): Promise<Risk> {
+  if (toolName.startsWith("mcp__browse__")) {
+    const browseTool = toolName.slice("mcp__browse__".length);
+    return BROWSE_READ_ONLY.has(browseTool) ? "low" : "medium";
+  }
   if (toolName === "bash" || toolName === "powershell") {
     const cmd = String(input?.command ?? "");
     const dangerous = toolName === "powershell" ? DANGEROUS_POWERSHELL : DANGEROUS_BASH;
@@ -135,23 +157,28 @@ export function approvalExtension(ask: AskFn, cwd: string, allowed: Set<string>)
     factory: (pi) => {
       pi.on("tool_call", async (event) => {
         const risk = await classify(event.toolName, event.input, cwd);
-        if (risk === "low") return;
-        if (canReuseApproval(event.toolName, risk) && allowed.has(approvalKey(event.toolName, event.input))) return;
+        if (risk !== "low" && !(canReuseApproval(event.toolName, risk) && allowed.has(approvalKey(event.toolName, event.input)))) {
+          const ok = await ask({
+            toolCallId: event.toolCallId,
+            toolName: event.toolName,
+            args: event.input,
+            risk,
+            summary: summarize(event.toolName, event.input),
+          });
 
-        const ok = await ask({
-          toolCallId: event.toolCallId,
-          toolName: event.toolName,
-          args: event.input,
-          risk,
-          summary: summarize(event.toolName, event.input),
-        });
-
-        if (!ok) {
-          return {
-            block: true,
-            reason: "用户拒绝了该操作。请换一种方式，或先说明理由再请求。",
-          };
+          if (!ok) {
+            return {
+              block: true,
+              reason: "用户拒绝了该操作。请换一种方式，或先说明理由再请求。",
+            };
+          }
         }
+        // Different conversations share the same browser profile, so their
+        // browser actions must run one at a time to avoid racing tabs and inputs.
+        if (event.toolName.startsWith("mcp__browse__")) await acquireBrowseCall(event.toolCallId);
+      });
+      pi.on("tool_execution_end", (event) => {
+        if (event.toolName.startsWith("mcp__browse__")) releaseBrowseCall(event.toolCallId);
       });
     },
   };

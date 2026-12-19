@@ -21,6 +21,9 @@ import type {
   WorkspaceResult,
   UiLanguage,
   UpdateStatus,
+  McpBrowseStatus,
+  McpBrowseUpdateInfo,
+  McpServerSummary,
 } from "@shared/ipc";
 import { setCurrentLanguage } from "./i18n";
 
@@ -114,6 +117,9 @@ interface Store {
   globalSkills: SkillInfo[];
   skillDirectory: string;
   skillDiagnostics: string[];
+  browseStatus: McpBrowseStatus | null;
+  browseUpdate: McpBrowseUpdateInfo | null;
+  mcpServers: McpServerSummary[];
   agentName: string;
   agentLogo: string | null;
   composerText: string;
@@ -179,6 +185,18 @@ interface Store {
   importSkill: () => Promise<void>;
   setSkillEnabled: (name: string, enabled: boolean) => Promise<void>;
   removeSkill: (name: string) => Promise<void>;
+  refreshBrowse: () => Promise<void>;
+  installBrowse: () => Promise<void>;
+  checkBrowseUpdate: () => Promise<void>;
+  setBrowseEnabled: (enabled: boolean) => Promise<void>;
+  startBrowsePair: () => Promise<void>;
+  stopBrowsePair: () => Promise<void>;
+  openBrowseExtension: () => Promise<void>;
+  uninstallBrowse: () => Promise<void>;
+  refreshMcpServers: () => Promise<void>;
+  importMcpServers: () => Promise<void>;
+  setMcpServerEnabled: (name: string, enabled: boolean) => Promise<void>;
+  removeMcpServer: (name: string) => Promise<void>;
   saveAgentName: (name: string) => Promise<boolean>;
   pickAgentLogo: () => Promise<boolean>;
   resetAgentLogo: () => Promise<void>;
@@ -238,6 +256,9 @@ export const useStore = create<Store>((set, get) => ({
   globalSkills: [],
   skillDirectory: "",
   skillDiagnostics: [],
+  browseStatus: null,
+  browseUpdate: null,
+  mcpServers: [],
   agentName: "Zheguang",
   agentLogo: null,
   composerText: "",
@@ -760,6 +781,53 @@ export const useStore = create<Store>((set, get) => ({
   removeSkill: async (name) => {
     const result = await window.refractionAgent.invoke({ type: "skill.remove", name }) as SkillListResult;
     set({ globalSkills: result.skills, skillDirectory: result.directory, skillDiagnostics: result.diagnostics });
+  },
+  refreshBrowse: async () => {
+    const result = await window.refractionAgent.invoke({ type: "mcp.browse.status" }) as McpBrowseStatus;
+    set({ browseStatus: result });
+  },
+  installBrowse: async () => {
+    const result = await window.refractionAgent.invoke({ type: "mcp.browse.install" }) as McpBrowseStatus;
+    set({ browseStatus: result, browseUpdate: null });
+  },
+  checkBrowseUpdate: async () => {
+    const result = await window.refractionAgent.invoke({ type: "mcp.browse.checkUpdate" }) as McpBrowseUpdateInfo;
+    set({ browseUpdate: result });
+  },
+  setBrowseEnabled: async (enabled) => {
+    const result = await window.refractionAgent.invoke({ type: "mcp.browse.setEnabled", enabled }) as McpBrowseStatus;
+    set({ browseStatus: result });
+  },
+  startBrowsePair: async () => {
+    await window.refractionAgent.invoke({ type: "mcp.browse.pair.start" });
+    await get().refreshBrowse();
+  },
+  stopBrowsePair: async () => {
+    await window.refractionAgent.invoke({ type: "mcp.browse.pair.stop" });
+    await get().refreshBrowse();
+  },
+  openBrowseExtension: async () => {
+    await window.refractionAgent.invoke({ type: "mcp.browse.openExtension" });
+  },
+  uninstallBrowse: async () => {
+    const result = await window.refractionAgent.invoke({ type: "mcp.browse.uninstall" }) as McpBrowseStatus;
+    set({ browseStatus: result, browseUpdate: null });
+  },
+  refreshMcpServers: async () => {
+    const result = await window.refractionAgent.invoke({ type: "mcp.servers.list" }) as McpServerSummary[];
+    set({ mcpServers: result });
+  },
+  importMcpServers: async () => {
+    const result = await window.refractionAgent.invoke({ type: "mcp.servers.import" }) as McpServerSummary[] | null;
+    if (result) set({ mcpServers: result });
+  },
+  setMcpServerEnabled: async (name, enabled) => {
+    const result = await window.refractionAgent.invoke({ type: "mcp.servers.setEnabled", name, enabled }) as McpServerSummary[];
+    set({ mcpServers: result });
+  },
+  removeMcpServer: async (name) => {
+    const result = await window.refractionAgent.invoke({ type: "mcp.servers.remove", name }) as McpServerSummary[];
+    set({ mcpServers: result });
   },
   setComposerText: (composerText) => set({ composerText, view: "chat" }),
   clearNotice: () => set({ notice: null }),

@@ -47,6 +47,10 @@ transport.onMessage(async (msg) => {
         builtinSkillsDir: msg.builtinSkillsDir,
         libraryDir: msg.libraryDir,
         version: msg.version,
+        browseEnabled: msg.browseEnabled,
+        browseExecutable: msg.browseExecutable,
+        browseDataDir: msg.browseDataDir,
+        mcpServers: msg.mcpServers,
         send: transport.post,
       });
       initialization = host.init();

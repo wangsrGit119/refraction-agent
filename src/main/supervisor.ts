@@ -2,7 +2,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { utilityProcess } from "electron";
 import type { UtilityProcess } from "electron";
-import type { Command, Envelope, SessionSnapshot, WorkerInbound, WorkerOutbound } from "@shared/ipc";
+import type { Command, Envelope, McpServerDefinition, SessionSnapshot, WorkerInbound, WorkerOutbound } from "@shared/ipc";
 
 interface Pending {
   resolve: (v: unknown) => void;
@@ -14,6 +14,19 @@ const REQUEST_TIMEOUT = 30_000;
 const MAX_RESTARTS = 3;
 // A worker which briefly reaches ready and crashes again must still exhaust its budget.
 const STABLE_RUN_MS = 30_000;
+
+interface SupervisorInit {
+  agentDir: string;
+  workspace: string;
+  apiKeys: Record<string, string>;
+  builtinSkillsDir?: string;
+  libraryDir?: string;
+  version?: string;
+  browseEnabled?: boolean;
+  browseExecutable?: string;
+  browseDataDir?: string;
+  mcpServers?: McpServerDefinition[];
+}
 
 /** Owns worker startup, foreground-session restoration and bounded crash recovery. */
 export class Supervisor {
@@ -31,12 +44,42 @@ export class Supervisor {
   private foregroundSessionPath?: string;
   private foregroundHasMessages = false;
   private preparingUpdate = false;
+  private readonly init: SupervisorInit;
 
   constructor(
     private readonly workerPath: string,
-    private readonly init: { agentDir: string; workspace: string; apiKeys: Record<string, string>; builtinSkillsDir?: string; libraryDir?: string; version?: string },
+    init: SupervisorInit,
   ) {
+    this.init = { ...init };
     this.init.apiKeys = { ...init.apiKeys };
+  }
+
+  async configureBrowse(enabled: boolean, executable?: string): Promise<void> {
+    const status = await this.request({ type: "runtime.checkIdle" }) as { idle: boolean };
+    if (!status.idle) throw new Error("请等所有对话任务完成后再更改 MCP 设置");
+    const previous = { enabled: this.init.browseEnabled === true, executable: this.init.browseExecutable };
+    this.init.browseEnabled = enabled;
+    this.init.browseExecutable = executable;
+    try {
+      await this.request({ type: "mcp.browse.configure", enabled, ...(executable ? { executable } : {}) });
+    } catch (error) {
+      this.init.browseEnabled = previous.enabled;
+      this.init.browseExecutable = previous.executable;
+      throw error;
+    }
+  }
+
+  async configureMcpServers(servers: McpServerDefinition[]): Promise<void> {
+    const status = await this.request({ type: "runtime.checkIdle" }) as { idle: boolean };
+    if (!status.idle) throw new Error("请等所有对话任务完成后再更改 MCP 设置");
+    const previous = this.init.mcpServers ?? [];
+    this.init.mcpServers = structuredClone(servers);
+    try {
+      await this.request({ type: "mcp.servers.configure", servers });
+    } catch (error) {
+      this.init.mcpServers = previous;
+      throw error;
+    }
   }
 
   start(): void {

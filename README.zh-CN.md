@@ -14,6 +14,7 @@ Zheguang 是一个本地运行的桌面 AI 工作台，适用于 macOS、Windows
 - 右侧工作区浏览器和文件预览；本地 HTML 在禁用网络访问的沙箱中运行。
 - 全局 Skills 管理：导入、启用、停用和移除；工作区 Skills 放在 `.refraction-agent/skills/`。
 - 内置 Skills：界面设计、UI 规范检查、完成前验证；支持离线使用，可单独停用。
+- 可选 MCP 管理：内置 OpenCode Browse 连接项，默认关闭；安装本地服务和浏览器扩展并完成配对后，可使用浏览器现有登录状态。
 - 资料库：按工作、学习、生活、健康、财务和其他分类浏览本地 Markdown；表达保存意图时由内置 Skill 自动归档。
 - 简体中文和 English 界面切换，选择即时生效并保存在本机。
 - 在设置中手动检查 GitHub 上的新版本。Windows/Linux 可下载更新并在你选择重启后安装；未签名的 macOS 版本会打开发布页供手动安装。
@@ -82,6 +83,8 @@ your-workspace/
 资料库位于系统“文稿”目录下的 `折光/资料库/<类别>/YYYY-MM-DD-short-title.md`，使用 UTF-8 Markdown。它在本机所有工作区共享，方便查找和备份。类别包括工作、学习、生活、健康、财务和其他。对话中表达加入或保存到资料库的意图时，Agent 会根据上下文自动选择资料库 Skill。点击回答中的工作区文件引用会使用系统默认应用打开文件。
 
 Skill 使用 Agent Skills 格式：在独立目录中放置带 YAML frontmatter 的 `SKILL.md`，至少包含 `name` 和 `description`。首批随应用离线提供 Anthropic 的界面设计 Skill、Vercel 的 UI 规范检查 Skill、Superpowers 的完成前验证 Skill，以及自动整理对话内容的资料库 Skill；可在侧栏独立的“Skills”页面中启用或停用，内置项不可删除。你也可以导入其他全局 Skills；工作区中同名 Skill 优先。项目记忆与 Skills 是普通文件，可以自行检查、备份或纳入版本控制。只有你信任其内容时才使用第三方 Skill。技能来源与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+打开“Skills → MCP”可安装可选的 Browse 服务，也可导入 Pi 和其他 MCP 客户端使用的 `mcp.json`。导入的服务默认停用，需要逐个主动启用；本机 stdio 服务会以当前用户权限启动程序，请只导入你信任的服务。MCP 请求头和环境变量会通过 Electron `safeStorage` 加密保存（若操作系统不支持安全存储则会退回本机明文）。可在同一页面移除导入的服务。应用会从 npm 下载 Browse 当前版本到 Zheguang 专属的数据目录，并校验软件包的 SHA-512 完整性；不会修改系统 PATH 或其他 Agent 配置。请在支持的浏览器中安装 Browse 扩展，从本页完成配对，再主动启用 MCP。卸载 Browse 会移除 Zheguang 的本地服务及其 relay 状态，浏览器扩展仍保留。Browse 会操作真实浏览器标签页和已登录的网站；网页交互遵循 Zheguang 的工具权限设置。Agent 读取的网页内容和截图可能会发送给你配置的模型服务提供方。Browse 采用 MIT 许可证，由 [Anomaly](https://github.com/anomalyco/browse) 维护；Zheguang 是独立 MCP 客户端，与 OpenCode 没有关联。安装和浏览网页都需要联网。Browse 的 Windows 二进制目前未签名，部分系统的 Smart App Control 可能会拦截。服务自动安装更新已关闭；你可以在 MCP 页面手动检查并选择安装更新。
 
 Pi SDK 默认启用上下文自动压缩。当前 SDK 设置在估算上下文超过模型上限减去 16,384 tokens 时触发压缩，并尽量保留最近 20,000 tokens；压缩摘要写入当前会话记录。它与长期记忆分开：工作区记忆保存在 `.refraction-agent/MEMORY.md`，全局记忆保存在应用数据目录的 `memory/MEMORY.md`，两者作为背景加入系统提示词，每份最多注入 6,000 个字符。工作区记忆优先于全局记忆，用户当前指令优先级最高。
 

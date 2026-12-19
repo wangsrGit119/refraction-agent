@@ -2,16 +2,18 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } fr
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { CommandSchema, DEFAULT_DASHBOARD_FILE, type Command, type SessionSnapshot, type SessionSummary } from "@shared/ipc";
+import { CommandSchema, DEFAULT_DASHBOARD_FILE, type Command, type McpServerDefinition, type McpServerSummary, type SessionSnapshot, type SessionSummary } from "@shared/ipc";
 import type { Store } from "./store.js";
 import type { Supervisor } from "./supervisor.js";
 import type { UpdateController } from "./updater.js";
+import type { BrowseManager } from "./browse.js";
 
 export function registerIpc(
   store: Store,
   supervisor: Supervisor,
   getWindow: () => BrowserWindow | null,
   updater?: UpdateController,
+  browse?: BrowseManager,
 ): void {
   let dashboardDataQueue: Promise<void> = Promise.resolve();
   const pickedAttachments = new Set<string>();
@@ -54,6 +56,98 @@ export function registerIpc(
         return { ok: true };
       case "runtime.checkIdle":
         throw new Error("只能由应用内部检查更新安装状态");
+      case "mcp.browse.status":
+        if (!browse) throw new Error("MCP 管理器尚未初始化");
+        return browse.status();
+      case "mcp.browse.install": {
+        if (!browse) throw new Error("MCP 管理器尚未初始化");
+        let browseBeforeInstall;
+        if (store.browseEnabled) {
+          const idle = await supervisor.request({ type: "runtime.checkIdle" }) as { idle: boolean };
+          if (!idle.idle) throw new Error("请等所有对话任务完成后再检查或安装 MCP 更新");
+          browseBeforeInstall = await browse.status();
+          if (browseBeforeInstall.pairingActive) throw new Error("请先完成或取消浏览器配对，再更新 Browse");
+        }
+        const result = await browse.install();
+        if (store.browseEnabled && result.installed) {
+          const executable = await browse.executable();
+          if (!executable) throw new Error("Browse 已下载，但找不到可执行文件；请重新安装");
+          if (browseBeforeInstall?.relayRunning) await browse.restartRelay();
+          await supervisor.configureBrowse(true, executable);
+          await browse.cleanupOldVersions();
+          return browse.status();
+        }
+        return result;
+      }
+      case "mcp.browse.checkUpdate":
+        if (!browse) throw new Error("MCP 管理器尚未初始化");
+        return browse.checkUpdate();
+      case "mcp.browse.pair.start":
+        if (!browse) throw new Error("MCP 管理器尚未初始化");
+        return browse.startPair();
+      case "mcp.browse.pair.stop":
+        browse?.stopPair();
+        return { stopped: true };
+      case "mcp.browse.openExtension":
+        if (!browse) throw new Error("MCP 管理器尚未初始化");
+        await browse.openExtension();
+        return { opened: true };
+      case "mcp.browse.uninstall": {
+        if (!browse) throw new Error("MCP 管理器尚未初始化");
+        const idle = await supervisor.request({ type: "runtime.checkIdle" }) as { idle: boolean };
+        if (!idle.idle) throw new Error("请等所有对话任务完成后再卸载 MCP");
+        if (store.browseEnabled) {
+          store.setBrowseEnabled(false);
+          try {
+            await supervisor.configureBrowse(false);
+          } catch (error) {
+            store.setBrowseEnabled(true);
+            throw error;
+          }
+        }
+        await browse.uninstall();
+        return browse.status();
+      }
+      case "mcp.servers.list":
+        return mcpServerSummaries(store.getMcpServers());
+      case "mcp.servers.import":
+        return importMcpServers();
+      case "mcp.servers.setEnabled": {
+        const servers = store.getMcpServers();
+        const target = servers.find((server) => server.name === cmd.name);
+        if (!target) throw new Error("没有找到这个 MCP 服务");
+        target.enabled = cmd.enabled;
+        target.config = { ...target.config, enabled: cmd.enabled };
+        return mcpServerSummaries(await applyMcpServers(servers));
+      }
+      case "mcp.servers.remove": {
+        const previous = store.getMcpServers();
+        const servers = previous.filter((server) => server.name !== cmd.name);
+        if (servers.length === previous.length) throw new Error("没有找到这个 MCP 服务");
+        return mcpServerSummaries(await applyMcpServers(servers));
+      }
+      case "mcp.browse.configure":
+        throw new Error("只能由应用内部配置 MCP");
+      case "mcp.servers.configure":
+        throw new Error("只能由应用内部配置 MCP");
+      case "mcp.browse.setEnabled": {
+        if (!browse) throw new Error("MCP 管理器尚未初始化");
+        const executable = await browse.executable();
+        if (cmd.enabled && !executable) throw new Error("请先安装 Browse MCP 服务");
+        if (cmd.enabled) {
+          const status = await browse.status();
+          if (status.pairedBrowsers.length === 0) throw new Error("请先安装并配对浏览器扩展");
+        }
+        const previous = store.browseEnabled;
+        store.setBrowseEnabled(cmd.enabled);
+        try {
+          await supervisor.configureBrowse(cmd.enabled, executable);
+        } catch (error) {
+          store.setBrowseEnabled(previous);
+          throw error;
+        }
+        return browse.status();
+      }
       case "skill.import": {
         const win = getWindow();
         if (!win) return null;
@@ -393,6 +487,77 @@ export function registerIpc(
     }
   }
 
+  async function importMcpServers(): Promise<McpServerSummary[] | null> {
+    const win = getWindow();
+    if (!win) return null;
+    const idle = await supervisor.request({ type: "runtime.checkIdle" }) as { idle: boolean };
+    if (!idle.idle) throw new Error("请等所有对话任务完成后再导入 MCP");
+    const selected = await dialog.showOpenDialog(win, {
+      title: store.language === "en" ? "Import MCP servers from JSON" : "从 JSON 配置导入 MCP 服务",
+      properties: ["openFile"],
+      filters: [{ name: "MCP JSON", extensions: ["json", "mcp"] }],
+    });
+    const file = selected.filePaths[0];
+    if (selected.canceled || !file) return null;
+    const stat = await fs.stat(file);
+    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error("MCP 配置必须是 2 MB 以内的 JSON 文件");
+    let parsed: unknown;
+    try { parsed = JSON.parse(await fs.readFile(file, "utf8")); }
+    catch { throw new Error("无法解析 MCP JSON 文件"); }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !("mcpServers" in parsed)) {
+      throw new Error("配置文件需要包含 mcpServers 对象");
+    }
+    const entries = (parsed as { mcpServers: unknown }).mcpServers;
+    if (!entries || typeof entries !== "object" || Array.isArray(entries)) throw new Error("mcpServers 必须是对象");
+    if (Object.keys(entries).length > 100) throw new Error("单次最多导入 100 个 MCP 服务");
+    const existing = store.getMcpServers();
+    if (existing.length + Object.keys(entries).length > 100) throw new Error("MCP 服务总数不能超过 100 个，请先移除已有服务");
+    const names = new Set(existing.map((server) => canonicalMcpName(server.name)));
+    const imported: McpServerDefinition[] = [];
+    for (const [name, rawConfig] of Object.entries(entries)) {
+      const config = validateImportedMcpConfig(name, rawConfig);
+      const canonical = canonicalMcpName(name);
+      if (name.toLowerCase() === "browse" || names.has(canonical)) throw new Error(`MCP 名称“${name}”已被占用，请先移除同名服务`);
+      names.add(canonical);
+      imported.push({ name, config, enabled: false });
+    }
+    if (!imported.length) throw new Error("配置文件中没有 MCP 服务");
+
+    const commands = imported.filter((server) => typeof server.config.command === "string").map((server) => `${server.name}: ${server.config.command}`).join("\n");
+    const message = store.language === "en"
+      ? `Imported MCP servers may run local programs and access your data. Only import servers you trust. They will all remain disabled until you enable them.\n\n${commands || imported.map((server) => `${server.name}: ${safeMcpUrl(String(server.config.url))}`).join("\n")}`
+      : `导入的 MCP 服务可能会启动本机程序并访问你的数据。只导入你信任的服务。所有服务都会保持停用，直到你主动启用。\n\n${commands || imported.map((server) => `${server.name}: ${safeMcpUrl(String(server.config.url))}`).join("\n")}`;
+    const result = await dialog.showMessageBox(win, {
+      type: "warning",
+      title: store.language === "en" ? "Trust these MCP servers?" : "确认信任这些 MCP 服务？",
+      message,
+      buttons: store.language === "en" ? ["Import disabled", "Cancel"] : ["导入并保持停用", "取消"],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (result.response !== 0) return null;
+    const servers = [...existing, ...imported];
+    return mcpServerSummaries(await applyMcpServers(servers));
+  }
+
+  async function applyMcpServers(servers: McpServerDefinition[]): Promise<McpServerDefinition[]> {
+    const previous = store.getMcpServers();
+    await store.setMcpServers(servers);
+    try {
+      await supervisor.configureMcpServers(servers);
+      return servers;
+    } catch (error) {
+      try {
+        await store.setMcpServers(previous);
+      } catch (rollbackError) {
+        console.error("[agent] MCP 配置回滚失败", rollbackError);
+        throw new Error(`MCP 配置未能应用，且回滚失败；请重启应用后检查 MCP 配置。原错误：${error instanceof Error ? error.message : String(error)}`);
+      }
+      throw error;
+    }
+  }
+
   function workspaceDirectory(sessions: SessionSummary[]) {
     store.rememberWorkspaces(sessions.map((session) => session.cwd));
     return {
@@ -565,6 +730,86 @@ function missingFilePreview(requested: string) {
     path: requested, name: path.basename(requested), kind: "unsupported" as const,
     message: "找不到这个文件，可能已移动或路径编码无效。",
   };
+}
+
+function validateImportedMcpConfig(name: string, raw: unknown): Record<string, unknown> {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(name) || name.includes("--")) throw new Error(`MCP 名称无效：“${name}”`);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`MCP“${name}”的配置必须是对象`);
+  const config = structuredClone(raw) as Record<string, unknown>;
+  const command = config.command;
+  const url = config.url;
+  if (config.type !== undefined && !["stdio", "http", "streamable-http"].includes(String(config.type))) throw new Error(`MCP“${name}”使用了不支持的传输类型`);
+  if (config.oauth !== undefined || config.auth !== undefined) throw new Error(`MCP“${name}”包含 OAuth 或登录配置；请先在来源客户端完成登录，或改用静态请求头后再导入`);
+  if ((typeof command === "string") === (typeof url === "string")) throw new Error(`MCP“${name}”必须且只能配置 command 或 url`);
+  if (typeof command === "string") {
+    if (config.type !== undefined && config.type !== "stdio") throw new Error(`MCP“${name}”的 type 与 command 配置不匹配`);
+    if (!command.trim() || command.length > 1000) throw new Error(`MCP“${name}”的 command 无效`);
+    if (config.args !== undefined && (!Array.isArray(config.args) || config.args.length > 256 || config.args.some((value) => typeof value !== "string" || value.length > 8192))) throw new Error(`MCP“${name}”的 args 无效`);
+    if (config.env !== undefined && !isStringRecord(config.env)) throw new Error(`MCP“${name}”的 env 无效`);
+    if (config.cwd !== undefined && (typeof config.cwd !== "string" || config.cwd.length > 4096)) throw new Error(`MCP“${name}”的 cwd 无效`);
+  } else {
+    if (config.type === "stdio") throw new Error(`MCP“${name}”的 type 与 URL 配置不匹配`);
+    let parsedUrl: URL;
+    try { parsedUrl = new URL(url as string); } catch { throw new Error(`MCP“${name}”的 URL 无效`); }
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsedUrl.hostname);
+    if (parsedUrl.protocol !== "https:" && !(parsedUrl.protocol === "http:" && loopback)) throw new Error(`MCP“${name}”必须使用 HTTPS，只有本机地址可以使用 HTTP`);
+    if (config.headers !== undefined && !isStringRecord(config.headers)) throw new Error(`MCP“${name}”的 headers 无效`);
+  }
+  if (config.exposure !== undefined && !["direct", "hidden"].includes(String(config.exposure))) {
+    throw new Error(`MCP“${name}”目前只支持 direct 或 hidden 工具暴露模式`);
+  }
+  if (config.description !== undefined && (typeof config.description !== "string" || config.description.length > 4000)) {
+    throw new Error(`MCP“${name}”的 description 无效`);
+  }
+  if (config.timeout !== undefined && (typeof config.timeout !== "number" || !Number.isFinite(config.timeout) || config.timeout < 1 || config.timeout > 3600)) {
+    throw new Error(`MCP“${name}”的 timeout 必须是 1 到 3600 秒`);
+  }
+  if (config.toolExposure !== undefined) {
+    if (!config.toolExposure || typeof config.toolExposure !== "object" || Array.isArray(config.toolExposure)
+      || Object.values(config.toolExposure).some((value) => !["direct", "hidden"].includes(String(value)))) {
+      throw new Error(`MCP“${name}”的 toolExposure 目前只支持 direct 或 hidden`);
+    }
+  }
+  if (containsMcpShellCommand(config)) throw new Error(`MCP“${name}”不能使用会执行 Shell 命令的 !command 配置`);
+  config.exposure ??= "direct";
+  config.enabled = true;
+  return config;
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return !!value && typeof value === "object" && !Array.isArray(value)
+    && Object.entries(value).every(([key, item]) => key.length <= 256 && typeof item === "string" && item.length <= 16_384);
+}
+
+function canonicalMcpName(name: string): string {
+  return name.toLowerCase().replace(/-/g, "_");
+}
+
+function containsMcpShellCommand(value: unknown): boolean {
+  if (typeof value === "string") return /^\s*!/.test(value);
+  if (Array.isArray(value)) return value.some(containsMcpShellCommand);
+  if (!value || typeof value !== "object") return false;
+  return Object.values(value).some(containsMcpShellCommand);
+}
+
+function mcpServerSummaries(servers: McpServerDefinition[]): McpServerSummary[] {
+  return servers.map(({ name, config, enabled }) => ({
+    name,
+    transport: typeof config.command === "string" ? "stdio" : "http",
+    enabled,
+    ...(typeof config.description === "string" ? { description: config.description } : {}),
+    ...(typeof config.command === "string" ? { command: config.command } : {}),
+    ...(typeof config.url === "string" ? { url: safeMcpUrl(config.url) } : {}),
+  }));
+}
+
+function safeMcpUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    url.username = "";
+    url.password = "";
+    return url.origin;
+  } catch { return "(invalid URL)"; }
 }
 
 async function readFilePreview(target: string, displayPath: string) {

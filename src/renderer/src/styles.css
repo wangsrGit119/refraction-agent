@@ -11,13 +11,19 @@
   --ok: #525252;
   --file-accent: #2563eb; --file-accent-hover: #1d4ed8;
   --file-accent-soft: #eff6ff; --file-accent-border: #bfdbfe;
-  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  font-synthesis: none; -webkit-font-smoothing: antialiased;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --mono: var(--font-mono);
+  font-family: var(--font-sans);
+  font-synthesis: none;
+  font-optical-sizing: auto;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--fg); font-size: 13px; overflow: hidden; }
+body { background: var(--bg); color: var(--fg); font-size: 14px; line-height: 1.5; overflow: hidden; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: transparent; transition: background .16s, border-color .16s, box-shadow .16s, transform .16s; }
 button:disabled { opacity: .45; cursor: not-allowed; }
@@ -239,6 +245,7 @@ a { color: var(--accent); text-decoration: none; }
 .tool-body pre { max-width: 100%; max-height: 300px; margin: 0 0 9px; overflow: auto; padding: 10px 12px; border-radius: 6px; background: var(--bg); color: var(--text-secondary); font-family: var(--mono); font-size: 11px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .tool-body pre:last-child { margin-bottom: 0; }
 .tool-body pre.tool-live-code { max-height: 180px; border-left: 2px solid var(--file-accent-border); background: var(--file-accent-soft); color: var(--text-secondary); }
+.tool-result-image { display: block; max-width: min(100%, 720px); max-height: 480px; margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; object-fit: contain; background: var(--panel); }
 .tool-file-progress { display: flex; min-width: 0; align-items: baseline; justify-content: space-between; gap: 10px; color: var(--file-accent); font-size: 11px; }
 .tool-file-progress strong { font-weight: 550; }
 .tool-file-progress span { flex: 0 0 auto; color: var(--file-accent-hover); font-size: 10px; }
@@ -349,6 +356,10 @@ a { color: var(--accent); text-decoration: none; }
 .workspace-empty { padding: 9px; font-size: 10px; color: var(--muted); line-height: 1.6; }
 .blank-session { border: 1px dashed var(--border); }
 .skill-page-head { flex-wrap: wrap; }
+.capability-tabs { display: flex; align-items: center; gap: 5px; width: fit-content; margin: 2px 0 22px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.capability-tabs button { min-height: 32px; padding: 0 14px; border-radius: 7px; color: var(--muted); font-size: 11px; }
+.capability-tabs button:hover { color: var(--text-secondary); background: var(--panel); }
+.capability-tabs button.active { color: var(--text); background: var(--panel); box-shadow: 0 1px 3px #15151512; }
 .skill-list-heading { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 14px; font-size: 12px; color: var(--text-secondary); }
 .skill-list-heading > span { color: var(--muted); }
 .skill-list { display: flex; flex-direction: column; gap: 12px; }
@@ -358,6 +369,26 @@ a { color: var(--accent); text-decoration: none; }
 .skill-copy h3 { margin: 0 0 7px; font-size: 13px; overflow-wrap: anywhere; color: var(--text-secondary); }
 .skill-copy h3 small { margin-left: 9px; font-size: 10px; font-weight: 400; color: var(--muted); }
 .skill-card.enabled h3 small { color: var(--accent); }
+.mcp-card { align-items: flex-start; }
+.mcp-icon { color: var(--accent); background: var(--accent-soft); }
+.mcp-card .skill-copy h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; }
+.mcp-card .skill-copy h3 small { margin-left: 5px; }
+.mcp-connection-state { display: flex; flex-wrap: wrap; gap: 7px 16px; margin-top: 11px; color: var(--muted); font-size: 10px; }
+.mcp-connection-state span::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%; background: var(--border); }
+.mcp-connection-state span.connected::before { background: var(--ok); }
+.mcp-diagnostic { margin-top: 8px !important; color: var(--danger) !important; }
+.mcp-actions { margin: 16px 0 0 56px; }
+.mcp-actions > p { margin: 10px 0 0; max-width: 700px; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.mcp-action-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mcp-pair-code { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; padding: 11px 12px; border: 1px solid var(--accent-border); border-radius: 9px; background: var(--accent-soft); color: var(--text-secondary); font-size: 10px; }
+.mcp-pair-code code { font-family: var(--mono); font-size: 15px; font-weight: 650; letter-spacing: .12em; color: var(--accent); }
+.mcp-pair-code .soft-button { min-height: 27px; padding: 0 9px; }
+.mcp-update-info { margin-top: 9px; color: var(--accent); font-size: 10px; }
+.mcp-trust-note { display: inline-block; margin-top: 7px; color: var(--warning); font-size: 10px; }
+.mcp-privacy-note { max-width: 760px; margin: -8px 0 18px; color: var(--muted); font-size: 11px; line-height: 1.65; }
+.mcp-empty .soft-button { margin-top: 2px; }
+.mcp-action-row .danger { color: var(--danger); }
+@media (max-width: 700px) { .skill-card { align-items: flex-start; gap: 11px; padding: 15px; } .mcp-card .switch { margin-left: auto; } .mcp-actions { margin-left: 0; } }
 .skill-copy p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
 .skill-remove { color: var(--danger); flex-shrink: 0; }
 .skill-empty { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 50px 20px; border: 1px dashed var(--border); border-radius: 12px; color: var(--muted); font-size: 12px; text-align: center; }
@@ -414,3 +445,43 @@ a { color: var(--accent); text-decoration: none; }
 .dashboard-prompt-guide pre { max-height: 220px; overflow: auto; padding: 13px; border: 1px solid var(--border); border-radius: 8px; color: var(--text-secondary); background: var(--bg); font: inherit; font-size: 11px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 @media (max-width: 620px) { .dashboard-scroll { padding-right: 8px; padding-left: 8px; } .dashboard-generation-guide { padding: 20px 14px; } }
 @media (max-width: 620px) { .appearance-language-card { align-items: stretch; flex-direction: column; gap: 0; }.appearance-language-card select { width: 100%; } }
+
+/* Typography follows native desktop UI conventions across macOS, Windows, and Linux. */
+body, button, input, textarea, select { font-family: var(--font-sans); }
+.sidebar-section-title { font-size: 12px; }
+.sidebar-section-title span:last-child { font-size: 11px; }
+.session-search input { font-size: 12px; }
+.sidebar-empty { font-size: 12px; }
+.session-title { font-size: 13px; }
+.session-meta { font-size: 11px; }
+.header-location { font-size: 13px; }
+.workspace-indicator { font-size: 11px; }
+.workspace-preview-title { font-size: 13px; }
+.workspace-preview-path { font-size: 11px; }
+.workspace-preview-directory, .workspace-preview-file-title { font-size: 11px; }
+.workspace-preview-entry { font-size: 12px; }
+.workspace-preview-entry small { font-size: 10px; }
+.welcome-heading p { font-size: 13px; }
+.composer-box textarea { font-size: 14px; line-height: 1.65; }
+.composer-chip { font-size: 11px; }
+.composer-caption { font-size: 10px; }
+.chat-hint { font-size: 13px; }
+.msg .body { font-size: 14px; line-height: 1.75; }
+.thinking-text { font-size: 13px; }
+.tool-head { font-size: 12px; }
+.tool-summary { font-size: 12px; }
+.tool-time, .tool-head .chev { font-size: 11px; }
+.tool-body pre { font-size: 12px; line-height: 1.55; }
+.chat-file-changes { font-size: 12px; }
+.markdown { font-size: 14px; line-height: 1.75; }
+.markdown h1 { font-size: 24px; }
+.markdown h2 { font-size: 19px; }
+.markdown h3 { font-size: 16px; }
+.markdown code { font-size: 12px; }
+.markdown table { font-size: 13px; }
+.settings-page-head p, .page-head p { font-size: 13px; }
+.dialog-section p { font-size: 12px; }
+.provider-name { font-size: 13px; }
+.provider-meta { font-size: 11px; }
+.form-grid label > span { font-size: 12px; }
+.skill-copy p { font-size: 13px; }

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { app, safeStorage } from "electron";
-import { DEFAULT_AGENT_NAME } from "@shared/ipc";
+import { DEFAULT_AGENT_NAME, type McpServerDefinition } from "@shared/ipc";
 
 interface Persisted {
   workspace?: string;
@@ -13,6 +13,7 @@ interface Persisted {
   agentName?: string;
   fontScale?: number;
   language?: "zh-CN" | "en";
+  browseEnabled?: boolean;
 }
 
 /**
@@ -23,9 +24,11 @@ export class Store {
   private readonly dir = app.getPath("userData");
   private readonly configPath = path.join(this.dir, "config.json");
   private readonly credPath = path.join(this.dir, "credentials.bin");
+  private readonly mcpPath = path.join(this.dir, "mcp-servers.bin");
 
   config: Persisted = {};
   private credentials: Record<string, string> = {};
+  private mcpServers: McpServerDefinition[] = [];
   private credentialQueue: Promise<void> = Promise.resolve();
 
   async load(): Promise<void> {
@@ -48,6 +51,26 @@ export class Store {
       this.credentials = JSON.parse(text) as Record<string, string>;
     } catch {
       this.credentials = {};
+    }
+
+    try {
+      const raw = fs.readFileSync(this.mcpPath);
+      const text = await safeStorage.isAsyncEncryptionAvailable()
+        ? (await safeStorage.decryptStringAsync(raw)).result
+        : raw.toString("utf8").replace(/^plain:/, "");
+      const parsed = JSON.parse(text) as unknown;
+      if (Array.isArray(parsed)) {
+        this.mcpServers = parsed.filter((value): value is McpServerDefinition => {
+          if (!isMcpServerDefinition(value)) return false;
+          if (!isSafeMcpServerConfig(value.config)) {
+            console.warn(`[agent] 已忽略不安全的 MCP 配置：${value.name}`);
+            return false;
+          }
+          return true;
+        });
+      }
+    } catch {
+      this.mcpServers = [];
     }
   }
 
@@ -102,6 +125,37 @@ export class Store {
     this.config.language = language;
     this.saveConfig();
     return this.language;
+  }
+
+  get browseEnabled(): boolean {
+    return this.config.browseEnabled === true;
+  }
+
+  setBrowseEnabled(enabled: boolean): boolean {
+    this.config.browseEnabled = enabled;
+    this.saveConfig();
+    return this.browseEnabled;
+  }
+
+  getMcpServers(): McpServerDefinition[] {
+    return structuredClone(this.mcpServers);
+  }
+
+  async setMcpServers(servers: McpServerDefinition[]): Promise<void> {
+    const clean = servers.map((server) => structuredClone(server));
+    const text = JSON.stringify(clean);
+    const encrypted = await safeStorage.isAsyncEncryptionAvailable();
+    const buf = encrypted ? await safeStorage.encryptStringAsync(text) : Buffer.from(`plain:${text}`, "utf8");
+    if (!encrypted) console.warn("[agent] safeStorage 不可用，MCP 配置可能含有的凭据将以明文保存");
+    fs.mkdirSync(this.dir, { recursive: true });
+    const temporary = `${this.mcpPath}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temporary, buf, { mode: 0o600, flag: "wx" });
+      fs.renameSync(temporary, this.mcpPath);
+      this.mcpServers = clean;
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
   }
 
   get workspacePaths(): string[] {
@@ -201,4 +255,46 @@ export class Store {
     fs.writeFileSync(tmp, JSON.stringify(this.config, null, 2), "utf8");
     fs.renameSync(tmp, this.configPath);
   }
+}
+
+function isMcpServerDefinition(value: unknown): value is McpServerDefinition {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Record<string, unknown>;
+  return typeof entry.name === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(entry.name)
+    && typeof entry.enabled === "boolean" && !!entry.config && typeof entry.config === "object" && !Array.isArray(entry.config);
+}
+
+function isSafeMcpServerConfig(config: Record<string, unknown>): boolean {
+  const command = config.command;
+  const url = config.url;
+  if ((typeof command === "string") === (typeof url === "string")) return false;
+  if (config.oauth !== undefined || config.auth !== undefined || containsShellCommand(config)) return false;
+  if (config.type !== undefined && !["stdio", "http", "streamable-http"].includes(String(config.type))) return false;
+  if (config.exposure !== undefined && !["direct", "hidden"].includes(String(config.exposure))) return false;
+  if (config.timeout !== undefined && (typeof config.timeout !== "number" || !Number.isFinite(config.timeout) || config.timeout < 1 || config.timeout > 3600)) return false;
+  if (typeof command === "string") {
+    if (!command.trim() || command.length > 1000 || (config.type !== undefined && config.type !== "stdio")) return false;
+    if (config.args !== undefined && (!Array.isArray(config.args) || config.args.length > 256 || config.args.some((item) => typeof item !== "string" || item.length > 8192))) return false;
+    if (config.env !== undefined && !isStringRecord(config.env)) return false;
+    if (config.cwd !== undefined && (typeof config.cwd !== "string" || config.cwd.length > 4096)) return false;
+    return true;
+  }
+  if (config.type === "stdio") return false;
+  let parsed: URL;
+  try { parsed = new URL(url as string); } catch { return false; }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) return false;
+  return config.headers === undefined || isStringRecord(config.headers);
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return !!value && typeof value === "object" && !Array.isArray(value)
+    && Object.entries(value).every(([key, item]) => key.length <= 256 && typeof item === "string" && item.length <= 16_384);
+}
+
+function containsShellCommand(value: unknown): boolean {
+  if (typeof value === "string") return /^\s*!/.test(value);
+  if (Array.isArray(value)) return value.some(containsShellCommand);
+  if (!value || typeof value !== "object") return false;
+  return Object.values(value).some(containsShellCommand);
 }
