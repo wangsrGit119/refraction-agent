@@ -6,6 +6,20 @@ Zheguang is a locally running desktop AI workspace for macOS, Windows, and Linux
 
 > This project is in early development, and configuration or features may change. Pushing a version tag triggers GitHub Actions to build macOS, Windows, and Linux installers. The installers are currently unsigned and macOS notarization is not configured.
 
+## Screenshots
+
+**Chat with workspace file preview**
+
+![Chat with workspace file preview](docs/screenshots/chat.png)
+
+**Dashboard**
+
+![Personal dashboard](docs/screenshots/dashboard.png)
+
+| Models & Providers | Skills & MCP |
+| --- | --- |
+| ![Models and providers](docs/screenshots/models.png) | ![Skills and MCP](docs/screenshots/skills.png) |
+
 ## Features
 
 - Manage conversations across workspaces. Agent tasks continue in the background when you switch to another conversation.
@@ -46,6 +60,12 @@ Build and preview the production app:
 ```sh
 npm run build
 npm start
+```
+
+Regenerate the README screenshots (sample data, English UI) after a build:
+
+```sh
+ELECTRON_DISABLE_SANDBOX=1 npx electron scripts/readme-screenshots.cjs
 ```
 
 `npm run build` creates the Electron main process, preload script, and renderer. Run `npm run dist:mac`, `npm run dist:win`, or `npm run dist:linux` on the corresponding operating system to build installers. Push a `v*` tag matching the version in `package.json` to run verification, build platform installers and update metadata, and create a GitHub Release. Updates are never checked automatically: click “Check for updates” in Settings. Windows/Linux users can then download an update and choose when to restart and install. Unsigned macOS clients open the release page for manual installation. Since `v0.1.6` does not include an updater, upgrading from it to the first updater-enabled version requires a manual download. See [CONTRIBUTING.md](CONTRIBUTING.md) for details. Code signing and macOS notarization are not configured.

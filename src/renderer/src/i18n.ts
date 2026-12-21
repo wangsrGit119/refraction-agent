@@ -25,7 +25,7 @@ const english: Record<string, string> = {
   "全局偏好": "General",
   "我的工作区": "My workspace",
   "添加工作区": "Add workspace",
-  "搜索工作区或对话": "Search workspaces or chats",
+  "搜索工作区或对话": "Search chats",
   "默认工作区": "Default workspace",
   "新对话": "New chat",
   "等待你的想法": "Ready when you are",
@@ -293,6 +293,9 @@ const english: Record<string, string> = {
   "剩余约": "About",
   "tokens": "tokens",
   "已使用技能：": "Skill used: ",
+  "管理智能体可使用的技能和外部工具。": "Manage the Skills and external tools available to your agent.",
+  "Skills 技能": "Skills",
+  "MCP 工具": "MCP tools",
 };
 
 export function setCurrentLanguage(language: UiLanguage): void {

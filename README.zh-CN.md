@@ -6,6 +6,20 @@ Zheguang 是一个本地运行的桌面 AI 工作台，适用于 macOS、Windows
 
 > 项目处于早期开发阶段，配置格式和功能可能继续调整。推送版本 tag 后，GitHub Actions 会构建 macOS、Windows 和 Linux 安装包；当前安装包尚未配置代码签名或公证。
 
+## 截图
+
+**对话与工作区文件预览**
+
+![对话与工作区文件预览](docs/screenshots/chat.png)
+
+**工作台**
+
+![个人工作台](docs/screenshots/dashboard.png)
+
+| 模型与渠道 | Skills 与 MCP |
+| --- | --- |
+| ![模型与渠道](docs/screenshots/models.png) | ![Skills 与 MCP](docs/screenshots/skills.png) |
+
 ## 功能
 
 - 多工作区、多会话管理；切换对话后，其他对话中的 Agent 任务继续在后台运行。
@@ -46,6 +60,12 @@ npm run dev
 ```sh
 npm run build
 npm start
+```
+
+构建后可重新生成 README 截图（英文界面，使用示例数据）：
+
+```sh
+ELECTRON_DISABLE_SANDBOX=1 npx electron scripts/readme-screenshots.cjs
 ```
 
 `npm run build` 生成 Electron 主进程、预加载脚本和渲染界面。可用 `npm run dist:mac`、`npm run dist:win`、`npm run dist:linux` 在对应系统制作安装包。推送与 `package.json` 版本相同的 `v*` tag 后，GitHub Actions 会运行完整检查、构建各平台安装包及更新清单，并创建 GitHub Release。更新不会自动检查：用户在设置中点击“检查更新”后，Windows/Linux 可下载新版本，安装前再由用户确认重启；当前未签名的 macOS 客户端会打开发布页，安装包需要手动安装。由于 `v0.1.6` 尚无更新器，从该版本升级到首个带更新器的版本需要先手动下载安装一次。详细流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。目前未配置代码签名或 macOS 公证。
