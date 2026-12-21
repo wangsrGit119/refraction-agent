@@ -185,7 +185,8 @@ export class AgentHost {
     // 注意：必须用「真正可用」的模型判断，而不是模型目录条数
     const available = await this.availableModelObjects();
     if (available.length > 0) {
-      await this.openSession(undefined);
+      const recentSession = (await this.listSessions())[0];
+      await this.openSession(recentSession?.path);
     } else {
       this.push({
         kind: "error",

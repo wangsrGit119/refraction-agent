@@ -183,7 +183,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   }
 
   await win.loadFile(path.join(sourceRoot, "out/renderer/index.html"));
-  await waitFor(() => document.querySelector(".dashboard-generation-guide") !== null);
+  await waitFor(() => document.querySelector(".composer-shell textarea") !== null);
   await waitFor(() => document.querySelector(".window-controls") !== null);
   assert.equal(await evaluate(() => getComputedStyle(document.querySelector(".titlebar")).webkitAppRegion), "drag", "The Windows titlebar should remain draggable");
   await evaluate(() => document.querySelector('.window-control[aria-label="最小化"]').click());
@@ -193,7 +193,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   await waitFor(() => document.querySelector('.window-control[aria-label="最大化"]') !== null);
   await evaluate(() => document.querySelector('.window-control[aria-label="关闭"]').click());
   assert.deepEqual(await evaluate(() => window.refractionAgentTest.windowControlCalls()), ["minimize", "toggle-maximize", "toggle-maximize", "close"], "Window controls should invoke minimize, maximize/restore, and close in order");
-  assert.equal(await evaluate(() => document.querySelector(".primary-nav button.active")?.textContent), "工作台", "App must open on the dashboard");
+  assert.equal(await evaluate(() => document.querySelector(".primary-nav button.active") === null), true, "App must open on the chat view");
   assert.equal(await evaluate(() => document.querySelector(".workspace-card") === null), true, "Sidebar must not duplicate the workspace indicator");
   assert.equal(await evaluate(() => Array.from(document.querySelectorAll(".primary-nav button")).some((button) => button.textContent === "对话")), false, "Conversation history already lives under each workspace");
   await evaluate(() => document.querySelector(".sidebar-profile").click());
@@ -207,7 +207,7 @@ contextBridge.exposeInMainWorld('refractionAgentTest', { emit: envelope => { for
   await preferences.load();
   assert.equal(preferences.language, "en", "Language preference must survive a fresh Store instance");
   await win.loadFile(path.join(sourceRoot, "out/renderer/index.html"));
-  await waitFor(() => document.querySelector(".primary-nav button.active")?.textContent === "Dashboard");
+  await waitFor(() => document.querySelector(".composer-shell textarea")?.placeholder.startsWith("Give "));
   await evaluate(() => Array.from(document.querySelectorAll(".primary-nav button")).find((button) => button.textContent === "Skills").click());
   await waitFor(() => document.querySelector(".skill-empty strong")?.textContent === "No Skills imported yet");
   await evaluate(() => document.querySelector(".new-session").click());

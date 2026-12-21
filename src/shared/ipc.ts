@@ -69,6 +69,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("workspace.files.list"), path: z.string().optional() }),
   z.object({ type: z.literal("workspace.file.read"), path: z.string().min(1), workspace: z.string().min(1).optional() }),
   z.object({ type: z.literal("workspace.file.open"), path: z.string().min(1), workspace: z.string().min(1).optional() }),
+  z.object({ type: z.literal("workspace.file.reveal"), path: z.string().min(1), workspace: z.string().min(1).optional() }),
   z.object({ type: z.literal("library.files.list"), path: z.string().optional() }),
   z.object({ type: z.literal("library.file.read"), path: z.string().min(1) }),
   z.object({ type: z.literal("library.open") }),

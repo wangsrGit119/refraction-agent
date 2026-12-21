@@ -59,6 +59,18 @@ async function waitFor(predicate) {
   throw new Error("Timed out waiting for worker events");
 }
 const settledSince = (start) => events.slice(start).some((event) => event.kind === "agent" && event.payload.type === "agent_settled");
+function startWorker() {
+  const env = { ...process.env };
+  delete env.REFRACTION_AGENT_DEBUG_REQUESTS;
+  const worker = fork(path.resolve("out/main/worker.js"), [], { env, stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  worker.on("message", (msg) => {
+    if (msg.kind === "reply") replies.get(msg.id)?.(msg);
+    if (msg.kind === "event") events.push(msg.envelope.event);
+  });
+  worker.on("exit", (code) => { if (code !== 0) console.error(`[worker] exited with code ${code}`); });
+  worker.send({ kind: "init", agentDir, workspace, apiKeys: {} });
+  return worker;
+}
 async function prompt() {
   const start = events.length;
   await request({ type: "prompt.send", text: "hello" });
@@ -74,15 +86,11 @@ try {
     models: [{ id: "mock-1", input: ["text"], contextWindow: 32000, maxTokens: 4096,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
   } } }));
-  const env = { ...process.env };
-  delete env.REFRACTION_AGENT_DEBUG_REQUESTS;
-  child = fork(path.resolve("out/main/worker.js"), [], { env, stdio: ["ignore", "ignore", "inherit", "ipc"] });
-  child.on("message", (msg) => {
-    if (msg.kind === "reply") replies.get(msg.id)?.(msg);
-    if (msg.kind === "event") events.push(msg.envelope.event);
-  });
-  child.send({ kind: "init", agentDir, workspace, apiKeys: {} });
+  child = startWorker();
   await waitFor(() => events.some((event) => event.kind === "sessions_changed"));
+  const freshStartup = (await request({ type: "bootstrap" })).state;
+  assert.ok(freshStartup.sessionId, "A fresh startup should open a new conversation");
+  assert.equal(freshStartup.messages.length, 0, "A fresh startup should show an empty conversation");
   const workspaceMemoryFile = path.join(workspace, ".refraction-agent", "MEMORY.md");
   assert.match(await readFile(workspaceMemoryFile, "utf8"), /legacy-project-rule/, "Existing workspace memory should migrate into the project directory");
 
@@ -159,6 +167,17 @@ try {
   assert.equal(defaultSession.workspace, workspace);
   assert.notEqual(defaultSession.sessionId, restoredWorkspace.sessionId);
 
+  const remembered = await prompt();
+  child.kill();
+  await once(child, "exit");
+  events.length = 0;
+  child = startWorker();
+  await waitFor(() => events.some((event) => event.kind === "sessions_changed"));
+  const startupState = (await request({ type: "bootstrap" })).state;
+  assert.equal(startupState.sessionPath, remembered.sessionPath, "Startup should restore the most recently used conversation");
+  assert.ok(startupState.messages.length >= 2, "Startup should restore the conversation transcript");
+
+  await request({ type: "session.delete", path: remembered.sessionPath });
   await request({ type: "provider.remove", id: "mock" });
   await request({ type: "session.delete", path: third.sessionPath });
   const readOnly = await request({ type: "session.open", path: otherState.sessionPath });

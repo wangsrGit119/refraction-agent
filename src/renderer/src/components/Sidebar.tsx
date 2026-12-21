@@ -12,7 +12,6 @@ export function Sidebar() {
   const openSession = useStore((s) => s.openSession);
   const deleteSession = useStore((s) => s.deleteSession);
   const newSession = useStore((s) => s.newSession);
-  const session = useStore((s) => s.session);
   const view = useStore((s) => s.view);
   const agentName = useStore((s) => s.agentName);
   const agentLogo = useStore((s) => s.agentLogo);
@@ -105,7 +104,6 @@ export function Sidebar() {
         {groups.map((group) => {
           const expanded = !!search || !collapsed.has(group.path);
           const active = workspace === group.path;
-          const blankActive = active && !!session?.sessionId && !sessions.some((item) => item.path === activePath);
           return <section className={`workspace-group ${active ? "current" : ""}`} key={group.path}>
             <div className="workspace-group-head" onContextMenu={(event) => showContext(event, { kind: "workspace", workspace: group })}>
               <button className={`workspace-toggle ${expanded ? "expanded" : ""}`} aria-label={`${t(expanded ? "收起" : "展开")}${group.name}`} aria-expanded={expanded} onClick={() => toggleGroup(group.path)}><Icon name="chevron" size={12} /></button>
@@ -113,9 +111,8 @@ export function Sidebar() {
               <button className="workspace-group-add" aria-label={`${t("在此工作区新建对话")} ${group.name}`} title={t("新建对话")} disabled={navigationBusy} onClick={() => { setCollapsed((previous) => { const next = new Set(previous); next.delete(group.path); return next; }); void newSession(group.path); }}><Icon name="plus" size={13} /></button>
             </div>
             {expanded && <div className="workspace-children">
-              {blankActive && !search && <div className={`session-item blank-session ${view === "chat" ? "active" : ""}`}><span className="session-title">{t("新对话")}</span><span className="session-meta">{t("等待你的想法")}</span></div>}
               {group.sessions.map((item) => <button key={item.path} disabled={navigationBusy} className={`session-item ${item.path === activePath && view === "chat" ? "active" : ""}`} onClick={() => { setSettingsMenuOpen(false); setContextMenu(null); void openSession(item.path); }} onContextMenu={(event) => showContext(event, { kind: "session", session: item })} title={item.title}><span className="session-title">{item.isStreaming && <i className="session-running-indicator" />} {item.title}</span><span className="session-meta">{item.isStreaming ? t("后台运行中") : formatDay(item.updatedAt)}</span></button>)}
-              {!group.sessions.length && !blankActive && <div className="workspace-empty">{search ? t("没有匹配的对话") : t("右键工作区，新建对话")}</div>}
+              {!group.sessions.length && <div className="workspace-empty">{search ? t("没有匹配的对话") : t("右键工作区，新建对话")}</div>}
             </div>}
           </section>;
         })}

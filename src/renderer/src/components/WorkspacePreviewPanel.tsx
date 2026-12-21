@@ -1,13 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import DocViewer, { DocViewerRenderers, HTMLRenderer, MSDocRenderer } from "@cyntler/react-doc-viewer";
+import ReactMarkdown from "react-markdown";
+import rehypeSanitize from "rehype-sanitize";
+import remarkGfm from "remark-gfm";
+import DocViewer, { DocViewerRenderers, HTMLRenderer, MSDocRenderer, PDFRenderer } from "@cyntler/react-doc-viewer";
 import "@cyntler/react-doc-viewer/dist/index.css";
+import { Document as PdfDocument, Page as PdfPage, pdfjs } from "react-pdf";
+import "react-pdf/dist/Page/TextLayer.css";
+import "react-pdf/dist/Page/AnnotationLayer.css";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { CommandSchema, type WorkspaceFileEntry, type WorkspaceFilePreview } from "@shared/ipc";
 import { useStore } from "../store";
 import { Icon } from "./Icon";
 import { dashboardDataScript } from "../dashboard-data-bridge";
 import { t } from "../i18n";
 
-const renderers = DocViewerRenderers.filter((renderer) => renderer !== MSDocRenderer && renderer !== HTMLRenderer);
+// PDF files use the local react-pdf renderer below. Keep the doc-viewer PDF
+// renderer out of the fallback list because it loads its worker from unpkg.
+const renderers = DocViewerRenderers.filter((renderer) => renderer !== MSDocRenderer && renderer !== HTMLRenderer && renderer !== PDFRenderer);
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+// Keep this object stable. react-pdf treats a changed options identity as a
+// new PDF load and destroys the previous worker task, which interrupts text
+// extraction while pages are being laid out.
+const pdfDocumentOptions = { isEvalSupported: false };
 
 export function WorkspacePreviewPanel({ width }: { width: number }) {
   const workspace = useStore((s) => s.workspace);
@@ -26,6 +40,8 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [opening, setOpening] = useState(false);
   const htmlPreview = !!preview && /\.html?$/i.test(preview.name);
+  const markdownPreview = !!preview && /\.md$/i.test(preview.name);
+  const pdfPreview = !!preview && /\.pdf$/i.test(preview.name);
 
   useEffect(() => {
     setDirectory(".");
@@ -112,7 +128,9 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
           {!reading && error && <div className="workspace-preview-empty error-text">{t(error)}</div>}
           {!reading && preview?.kind === "unsupported" && <div className="workspace-preview-empty">{preview.message && t(preview.message)}<OpenFileButton path={selectedFile} onBusy={setOpening} onError={setError} opening={opening} /></div>}
           {!reading && preview?.kind === "document" && htmlPreview && <OfflineHtmlPreview dataUrl={preview.dataUrl!} name={preview.name} />}
-          {!reading && preview?.kind === "document" && !htmlPreview && documents.length > 0 && <DocViewer className="workspace-doc-viewer" style={{ width: "100%", height: "100%" }} documents={documents} pluginRenderers={renderers} config={config} language={language === "en" ? "en" : undefined} />}
+          {!reading && preview?.kind === "document" && markdownPreview && preview.dataUrl && <OfflineMarkdownPreview dataUrl={preview.dataUrl} />}
+          {!reading && preview?.kind === "document" && pdfPreview && <OfflinePdfPreview dataUrl={preview.dataUrl!} />}
+          {!reading && preview?.kind === "document" && !htmlPreview && !markdownPreview && !pdfPreview && documents.length > 0 && <DocViewer className="workspace-doc-viewer" style={{ width: "100%", height: "100%" }} documents={documents} pluginRenderers={renderers} config={config} language={language === "en" ? "en" : undefined} />}
         </div>
       </> : <>
         <div className="workspace-preview-directory" title={directory === "." ? workspace : directory}>{directory === "." ? t("当前工作区") : directory}</div>
@@ -130,6 +148,59 @@ export function WorkspacePreviewPanel({ width }: { width: number }) {
       </>}
     </aside>
   );
+}
+
+function OfflineMarkdownPreview({ dataUrl }: { dataUrl: string }) {
+  const markdown = useMemo(() => decodeTextDataUrl(dataUrl), [dataUrl]);
+  return <div className="workspace-markdown-preview library-markdown">
+    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>{markdown}</ReactMarkdown>
+  </div>;
+}
+
+function OfflinePdfPreview({ dataUrl }: { dataUrl: string }) {
+  const container = useRef<HTMLDivElement>(null);
+  const [pageWidth, setPageWidth] = useState(0);
+  const [pageCount, setPageCount] = useState(0);
+
+  useEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    const update = () => setPageWidth(Math.max(200, Math.floor(element.clientWidth - 24)));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  return <div className="workspace-pdf-preview" ref={container}>
+    <PdfDocument
+      file={dataUrl}
+      onLoadSuccess={({ numPages }) => setPageCount(numPages)}
+      loading={<div className="workspace-preview-empty">正在读取 PDF…</div>}
+      error={<div className="workspace-preview-empty error-text">PDF 无法读取或文件已损坏。</div>}
+      options={pdfDocumentOptions}
+    >
+      {pageWidth > 0 && Array.from({ length: pageCount }, (_, index) => <PdfPage
+        key={index + 1}
+        pageNumber={index + 1}
+        width={pageWidth}
+        renderTextLayer
+        renderAnnotationLayer
+        loading={<div className="workspace-preview-empty">正在渲染第 {index + 1} 页…</div>}
+      />)}
+    </PdfDocument>
+  </div>;
+}
+
+function decodeTextDataUrl(dataUrl: string): string {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) return "";
+  try {
+    const bytes = Uint8Array.from(atob(dataUrl.slice(comma + 1)), (character) => character.charCodeAt(0));
+    return new TextDecoder("utf-8").decode(bytes);
+  } catch {
+    return "";
+  }
 }
 
 export function OfflineHtmlPreview({ dataUrl, name, dashboardWorkspace }: { dataUrl: string; name: string; dashboardWorkspace?: string }) {

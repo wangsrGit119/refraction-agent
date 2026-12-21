@@ -472,6 +472,13 @@ export function registerIpc(
         return { ok: true };
       }
 
+      case "workspace.file.reveal": {
+        const target = await resolveLocalFilePath(cmd.workspace ?? store.workspace, cmd.path);
+        if (!(await fs.stat(target)).isFile()) throw new Error("选择的路径不是文件");
+        shell.showItemInFolder(target);
+        return { ok: true };
+      }
+
       case "session.create":
       case "session.open": {
         const command = cmd.type === "session.create" ? { ...cmd, workspace: cmd.workspace ?? store.defaultWorkspace } : cmd;

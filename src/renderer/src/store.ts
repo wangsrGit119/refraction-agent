@@ -159,6 +159,8 @@ interface Store {
   setFontScale: (value: number) => Promise<void>;
   setLanguage: (language: UiLanguage) => Promise<void>;
   openWorkspaceFolder: (path: string) => Promise<void>;
+  openWorkspaceFile: (path: string) => Promise<void>;
+  revealWorkspaceFile: (path: string) => Promise<void>;
   openAttachment: (message: ChatMessage, index: number) => Promise<void>;
   openLibraryFolder: () => Promise<void>;
   resolveApproval: (decision: "allow_once" | "allow_session" | "deny") => Promise<void>;
@@ -253,7 +255,7 @@ export const useStore = create<Store>((set, get) => ({
   retryNotice: null,
   error: null,
   settingsOpen: false,
-  view: "dashboard",
+  view: "chat",
   globalSkills: [],
   skillDirectory: "",
   skillDiagnostics: [],
@@ -641,6 +643,14 @@ export const useStore = create<Store>((set, get) => ({
 
   openWorkspaceFolder: async (path) => {
     await guarded(() => window.refractionAgent.invoke({ type: "workspace.open", path }));
+  },
+
+  openWorkspaceFile: async (path) => {
+    await guarded(() => window.refractionAgent.invoke({ type: "workspace.file.open", path }));
+  },
+
+  revealWorkspaceFile: async (path) => {
+    await guarded(() => window.refractionAgent.invoke({ type: "workspace.file.reveal", path }));
   },
 
   openAttachment: async (message, index) => {

@@ -92,6 +92,8 @@ a { color: var(--accent); text-decoration: none; }
 .workspace-preview-actions { display: flex; gap: 2px; }.workspace-preview-actions .icon-button { width: 26px; height: 26px; color: var(--muted); }.workspace-preview-actions .icon-button:hover:not(:disabled) { background: var(--panel-2); }.workspace-preview-path { grid-column: 1 / -1; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-preview-directory,.workspace-preview-file-title { display: flex; align-items: center; gap: 7px; min-height: 35px; padding: 8px 14px; color: var(--muted); font-size: 10px; border-bottom: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-preview-file-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.workspace-preview-list,.workspace-preview-content { min-width: 0; min-height: 0; flex: 1; overflow: auto; }.workspace-preview-content > .workspace-doc-viewer { display: flex; width: 100% !important; height: 100% !important; min-width: 0; min-height: 0; flex-direction: column; }.workspace-html-preview { display: block; flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0; border: 0; background: var(--panel); }
+.workspace-pdf-preview { min-width: 0; min-height: 100%; padding: 12px; background: var(--bg); }.workspace-pdf-preview .react-pdf__Document { display: flex; flex-direction: column; align-items: center; gap: 12px; }.workspace-pdf-preview .react-pdf__Page { max-width: 100%; background: white; box-shadow: 0 1px 5px #17171718; }.workspace-pdf-preview .react-pdf__Page canvas { display: block; max-width: 100%; height: auto !important; }.workspace-pdf-preview .react-pdf__Page__textContent { user-select: text; }
+.workspace-markdown-preview { min-height: 100%; overflow-wrap: anywhere; }.workspace-markdown-preview img { max-width: 100%; height: auto; }
 .workspace-preview-entry { display: flex; width: 100%; align-items: center; gap: 9px; padding: 9px 14px; color: var(--text-secondary); text-align: left; font-size: 11px; }.workspace-preview-entry:hover { background: var(--bg); }.workspace-preview-entry > svg:first-child { flex: 0 0 auto; color: var(--muted); }.workspace-preview-entry > span { overflow: hidden; flex: 1; text-overflow: ellipsis; white-space: nowrap; }.workspace-preview-entry small { flex: 0 0 auto; color: var(--muted); font-size: 9px; }.workspace-preview-entry > svg:last-child:not(:first-child) { color: var(--muted); }
 .workspace-preview-empty { padding: 22px 14px; color: var(--muted); font-size: 11px; line-height: 1.7; }.workspace-preview-empty.error-text { color: var(--danger); }.workspace-open-file { margin-top: 14px; }.workspace-doc-viewer { min-height: 0; }
 .library-page { width: 100%; overflow: auto; }
@@ -255,10 +257,17 @@ a { color: var(--accent); text-decoration: none; }
 .tool.error .tool-file-progress { color: var(--danger); }
 .chat-file-changes { display: grid; gap: 8px; margin: 0 0 22px 43px; padding: 11px 13px; border: 1px solid var(--file-accent-border); border-radius: 9px; background: var(--file-accent-soft); color: var(--file-accent-hover); font-size: 11px; }
 .chat-file-changes > strong { color: var(--file-accent); font-weight: 550; }
-.chat-file-change { display: flex; min-width: 0; align-items: center; gap: 8px; color: var(--file-accent); }
+.chat-file-change { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); color: var(--file-accent); }
 .chat-file-change > svg { flex: 0 0 auto; }
 .chat-file-change > span { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-file-change small { flex: 0 0 auto; color: var(--file-accent-hover); font-size: 10px; }
+.chat-file-change-menu { display: grid; width: 24px; height: 24px; flex: 0 0 24px; place-items: center; margin: -4px; border-radius: 5px; color: var(--muted); opacity: 0; }
+.chat-file-change:hover .chat-file-change-menu, .chat-file-change:focus-within .chat-file-change-menu { opacity: 1; }
+.chat-file-change-menu:hover { background: var(--panel-2); color: var(--text-secondary); }
+.artifact-context-menu { position: fixed; z-index: 80; width: 220px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: 0 12px 30px #1717171c, 0 2px 7px #1717170a; animation: menu-in .12s ease-out; }
+.artifact-context-menu > button { display: flex; width: 100%; align-items: center; gap: 8px; padding: 8px; border-radius: 8px; color: var(--text-secondary); font-size: 11px; text-align: left; }
+.artifact-context-menu > button:hover { background: var(--bg); }
+.artifact-context-menu > button svg { flex: 0 0 auto; color: var(--muted); }
 .approval { margin: 0 auto 15px; padding: 15px; border: 1px solid var(--warning-border); background: var(--warning-soft); border-radius: 10px; width: min(820px, calc(100% - 72px)); display: flex; flex-wrap: wrap; gap: 13px; align-items: center; flex-shrink: 0; }.approval.high { border-color: var(--danger-border); background: var(--danger-soft); }.approval-text { flex: 1; min-width: 160px; }.approval-title { display: flex; align-items: center; gap: 8px; font-size: 12px; }.risk { font-size: 9px; color: var(--warning); }.risk.high { color: var(--danger); }.approval-summary { font-size: 11px; font-family: var(--mono); color: var(--warning); margin-top: 7px; overflow-wrap: anywhere; max-height: 100px; overflow: auto; }.approval-actions { display: flex; flex-wrap: wrap; gap: 5px; }.approval-actions button { font-size: 11px; }
 /* Models and channels */
 .settings-page,.logs-page { overflow-y: auto; min-height: 0; flex: 1; padding: 30px clamp(28px, 5vw, 80px) 45px; }.settings-page-inner { max-width: 1000px; margin: 0 auto; }.logs-page { max-width: 1160px; width: 100%; margin: 0 auto; }
@@ -357,7 +366,6 @@ a { color: var(--accent); text-decoration: none; }
 .workspace-children .session-title { font-size: 11px; }
 .workspace-children .session-meta { font-size: 9px; }
 .workspace-empty { padding: 9px; font-size: 10px; color: var(--muted); line-height: 1.6; }
-.blank-session { border: 1px dashed var(--border); }
 .skill-page-head { flex-wrap: wrap; }
 .capability-tabs { display: flex; align-items: center; gap: 5px; width: fit-content; margin: 2px 0 22px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
 .capability-tabs button { min-height: 32px; padding: 0 14px; border-radius: 7px; color: var(--muted); font-size: 11px; }

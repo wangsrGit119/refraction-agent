@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
@@ -156,6 +156,7 @@ function Thinking({ retry }: { retry: string | null }) {
 }
 
 function MessageBubble({ message, streaming }: { message: ChatMessage; streaming?: boolean }) {
+  const artifactMenu = useArtifactMenu();
   const isUser = message.role === "user";
   const text = extractText(message.content);
   const attachmentNames = message.attachments ?? [];
@@ -234,11 +235,13 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
               a: ({ href, children }) => {
                 const external = !!href && /^(https?:|mailto:)/i.test(href);
                 const filePath = href ? localFilePath(href) : null;
-                return <a className={filePath ? "workspace-file-link" : undefined} href={href} target={external ? "_blank" : undefined} rel={external ? "noreferrer" : undefined} onClick={(event) => {
-                  if (!filePath) return;
-                  event.preventDefault();
-                  previewWorkspaceFile(filePath);
-                }}>{children}</a>;
+                return <a className={filePath ? "workspace-file-link" : undefined} href={href} target={external ? "_blank" : undefined} rel={external ? "noreferrer" : undefined}
+                  onContextMenu={(event) => { if (filePath) artifactMenu.open(event, filePath); }}
+                  onClick={(event) => {
+                    if (!filePath) return;
+                    event.preventDefault();
+                    previewWorkspaceFile(filePath);
+                  }}>{children}</a>;
               },
             }}>
               {text}
@@ -246,6 +249,7 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
             {streaming && <span className="caret" />}
           </div>
         )}
+        {artifactMenu.menu && <ArtifactContextMenu menu={artifactMenu.menu} menuRef={artifactMenu.menuRef} onClose={artifactMenu.close} />}
         </div>
         {!isUser && message.taskMetrics && !streaming && <TaskMetricsFooter metrics={message.taskMetrics} />}
         <MessageActions
@@ -286,6 +290,10 @@ function formatTaskDuration(durationMs: number): string {
 function formatTaskTokens(tokens: number): string {
   const rounded = Math.max(0, Math.round(tokens));
   const locale = currentUiLanguage() === "en" ? "en-US" : "zh-CN";
+  if (rounded >= 1000) {
+    const compact = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(rounded / 1000);
+    return `${compact}k`;
+  }
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(rounded);
 }
 
@@ -422,14 +430,67 @@ function fileToolDetails(tool: ToolState): { path: string; progress: string; cou
 }
 
 function FileChanges({ changes }: { changes: FileChange[] }) {
+  const artifactMenu = useArtifactMenu();
+
   return <section className="chat-file-changes" aria-label={t("本轮文件变更", "Files changed this turn")}>
     <strong>{t("本轮文件变更", "Files changed this turn")}</strong>
-    {changes.map((change) => <div key={change.path} className="chat-file-change">
+    {changes.map((change) => <div key={change.path} className="chat-file-change" onContextMenu={(event) => artifactMenu.open(event, change.path)}>
       <Icon name="file" size={14} />
       <span title={change.path}>{change.path}</span>
       <small>{change.action === "write" ? t(`写入 · ${change.lines ?? 0} 行`, `Wrote · ${change.lines ?? 0} lines`) : t(`修改 · ${change.edits ?? 0} 处`, `Edited · ${change.edits ?? 0} changes`)}</small>
+      <button type="button" className="chat-file-change-menu" title={t("文件操作", "File actions")} aria-label={t(`文件操作：${change.path}`, `File actions: ${change.path}`)} onClick={(event) => artifactMenu.open(event, change.path)}><Icon name="more" size={15} /></button>
     </div>)}
+    {artifactMenu.menu && <ArtifactContextMenu menu={artifactMenu.menu} menuRef={artifactMenu.menuRef} onClose={artifactMenu.close} />}
   </section>;
+}
+
+function useArtifactMenu() {
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const closeOnOutside = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenu(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(null);
+    };
+    window.addEventListener("pointerdown", closeOnOutside);
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      window.removeEventListener("pointerdown", closeOnOutside);
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [menu]);
+
+  return {
+    menu,
+    menuRef,
+    close: () => setMenu(null),
+    open: (event: MouseEvent, path: string) => {
+      event.preventDefault();
+      setMenu({
+        x: Math.max(8, Math.min(event.clientX, window.innerWidth - 228)),
+        y: Math.max(8, Math.min(event.clientY, window.innerHeight - 108)),
+        path,
+      });
+    },
+  };
+}
+
+function ArtifactContextMenu({ menu, menuRef, onClose }: {
+  menu: { x: number; y: number; path: string };
+  menuRef: React.RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+}) {
+  const openWorkspaceFile = useStore((s) => s.openWorkspaceFile);
+  const revealWorkspaceFile = useStore((s) => s.revealWorkspaceFile);
+  return <div ref={menuRef} className="artifact-context-menu" role="menu" aria-label={t("产物文件操作", "Artifact file actions")} style={{ left: menu.x, top: menu.y }}>
+    <div className="context-menu-title" title={menu.path}>{menu.path}</div>
+    <button type="button" role="menuitem" onClick={() => { onClose(); void revealWorkspaceFile(menu.path); }}><Icon name="folder" size={15} />{t("在所在目录中显示", "Show in containing folder")}</button>
+    <button type="button" role="menuitem" onClick={() => { onClose(); void openWorkspaceFile(menu.path); }}><Icon name="file" size={15} />{t("用默认应用打开", "Open with default app")}</button>
+  </div>;
 }
 
 function summarize(args: unknown): string {

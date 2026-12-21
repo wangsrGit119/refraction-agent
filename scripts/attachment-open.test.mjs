@@ -7,6 +7,7 @@ import { build } from "esbuild";
 
 let handler;
 const opened = [];
+const revealed = [];
 let clipboardText = "";
 let selectedFiles = [];
 let state;
@@ -14,7 +15,7 @@ let documentsPath;
 const mocks = {
   app: { getPath: (name) => { assert.equal(name, "documents"); return documentsPath; } }, BrowserWindow: class {}, nativeImage: {},
   dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: selectedFiles }) },
-  shell: { openPath: async (file) => { opened.push(file); return ""; } },
+  shell: { openPath: async (file) => { opened.push(file); return ""; }, showItemInFolder: (file) => { revealed.push(file); } },
   clipboard: { writeText: (text) => { clipboardText = text; } },
   ipcMain: { handle: (_channel, callback) => { handler = callback; } },
 };
@@ -34,6 +35,7 @@ delete globalThis.__refractionAttachmentElectron;
 
 function install(workspace) {
   opened.length = 0;
+  revealed.length = 0;
   const store = { workspace, language: "zh-CN" };
   registerIpc(store, {
     request: async (command) => {
@@ -139,6 +141,9 @@ test("explicit local file previews and links work across workspaces without wide
       assert.match(preview.dataUrl, /^data:text\/plain;base64,/);
     }
     assert.deepEqual(opened, [localFile, otherFile, libraryFile, externalFile, otherFile]);
+    await invoke({ type: "workspace.file.reveal", path: localFile });
+    await invoke({ type: "workspace.file.reveal", path: name });
+    assert.deepEqual(revealed, [localFile, localFile], "Relative artifact paths are resolved in the active workspace before revealing");
     await invoke({ type: "workspace.file.open", path: name, workspace: otherWorkspace });
     assert.equal(opened.at(-1), otherFile, "Relative links use the conversation workspace captured on click");
     const relativePreview = await invoke({ type: "workspace.file.read", path: name, workspace: otherWorkspace });
@@ -156,10 +161,13 @@ test("explicit local file previews and links work across workspaces without wide
     await assert.rejects(invoke({ type: "workspace.file.open", path: otherWorkspace }), /不是文件/);
     const missing = path.join(otherWorkspace, "missing.txt");
     await assert.rejects(invoke({ type: "workspace.file.open", path: missing }), /ENOENT/);
+    await assert.rejects(invoke({ type: "workspace.file.reveal", path: otherWorkspace }), /不是文件/);
+    await assert.rejects(invoke({ type: "workspace.file.reveal", path: missing }), /ENOENT/);
     const preview = await invoke({ type: "workspace.file.read", path: missing });
     assert.equal(preview.kind, "unsupported");
     assert.match(preview.message, /找不到这个文件/);
     assert.equal(opened.length, openedBeforeFailure, "Missing files and directories must not reach the system app");
+    assert.deepEqual(revealed, [localFile, localFile], "Missing files and directories must not be revealed in the system file manager");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
