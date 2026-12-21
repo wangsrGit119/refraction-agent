@@ -449,58 +449,65 @@ a { color: var(--accent); text-decoration: none; }
 @media (max-width: 620px) { .dashboard-scroll { padding-right: 8px; padding-left: 8px; } .dashboard-generation-guide { padding: 20px 14px; } }
 @media (max-width: 620px) { .appearance-language-card { align-items: stretch; flex-direction: column; gap: 0; }.appearance-language-card select { width: 100%; } }
 
-/* Typography follows native desktop UI conventions across macOS, Windows, and Linux. */
+/* Keep ordinary text calm and reserve heavier weights for selected items and headings. */
 body, button, input, textarea, select { font-family: var(--font-sans); }
-body { font-size: 15px; font-weight: 500; }
-.new-session { font-size: 14px; font-weight: 550; }
-.primary-nav button { font-size: 14px; font-weight: 500; }
-.sidebar-section-title { font-size: 13px; }
-.sidebar-section-title span:last-child { font-size: 12px; }
-.session-search input { font-size: 13px; }
-.sidebar-empty { font-size: 13px; }
-.session-title { font-size: 14px; font-weight: 550; }
-.session-meta { font-size: 12px; }
-.sidebar-profile strong { font-size: 12px; }
+body { font-size: 14px; font-weight: 400; }
+.new-session { font-size: 13px; font-weight: 500; }
+.primary-nav button { font-size: 13px; font-weight: 400; }
+.primary-nav button.active { font-weight: 600; }
+.sidebar-section-title { font-size: 12px; font-weight: 500; }
+.sidebar-section-title span:last-child { font-size: 11px; font-weight: 400; }
+.session-search input { font-size: 13px; font-weight: 400; }
+.sidebar-empty { font-size: 12px; }
+.session-title { font-size: 13px; font-weight: 400; }
+.session-item.active .session-title { color: var(--fg); font-weight: 600; }
+.session-meta { font-size: 11px; font-weight: 400; }
+.sidebar-profile strong { font-size: 12px; font-weight: 600; }
 .sidebar-profile small { font-size: 10px; }
-.header-location { font-size: 14px; }
-.workspace-indicator { font-size: 12px; }
-.workspace-preview-title { font-size: 14px; }
-.workspace-preview-path { font-size: 12px; }
-.workspace-preview-directory, .workspace-preview-file-title { font-size: 12px; }
-.workspace-preview-entry { font-size: 13px; }
-.workspace-preview-entry small { font-size: 11px; }
-.welcome-heading p { font-size: 14px; }
-.composer-box textarea { font-size: 15px; line-height: 1.65; }
-.composer-chip { font-size: 12px; }
-.composer-caption { font-size: 11px; }
-.chat-hint { font-size: 14px; }
-.msg .body { font-size: 15px; font-weight: 550; line-height: 1.75; }
-.thinking-text { font-size: 14px; }
-.tool-head { font-size: 13px; }
-.tool-summary { font-size: 13px; }
-.tool-time, .tool-head .chev { font-size: 12px; }
-.tool-body pre { font-size: 13px; line-height: 1.55; }
-.chat-file-changes { font-size: 13px; }
-.markdown { font-size: 15px; font-weight: 550; line-height: 1.75; }
+.header-location { font-size: 13px; }
+.workspace-indicator { font-size: 11px; }
+.workspace-preview-title { font-size: 13px; }
+.workspace-preview-path { font-size: 11px; }
+.workspace-preview-directory, .workspace-preview-file-title { font-size: 11px; }
+.workspace-preview-entry { font-size: 12px; }
+.workspace-preview-entry small { font-size: 10px; }
+.welcome-heading p { font-size: 13px; }
+.composer-box textarea { font-size: 15px; font-weight: 400; line-height: 1.65; }
+.composer-chip { font-size: 11px; }
+.composer-caption { font-size: 10px; }
+.chat-hint { font-size: 13px; }
+.msg .body { color: var(--fg); font-size: 15px; font-weight: 400; line-height: 1.75; }
+.thinking-text { font-size: 13px; }
+.tool-head { font-size: 12px; }
+.tool-summary { font-size: 12px; }
+.tool-time, .tool-head .chev { font-size: 11px; }
+.tool-body pre { font-size: 12px; line-height: 1.6; }
+.chat-file-changes { font-size: 12px; }
+.markdown { color: var(--fg); font-size: 15px; font-weight: 400; line-height: 1.75; }
+.markdown h1, .markdown h2, .markdown h3 { color: var(--fg); font-weight: 600; }
 .markdown h1 { font-size: 26px; }
 .markdown h2 { font-size: 20px; }
 .markdown h3 { font-size: 17px; }
-.markdown code { font-size: 13px; }
+.markdown code { color: var(--text-secondary); font-size: 13px; }
+.markdown pre code { color: var(--text-secondary); }
+.markdown strong, .markdown b { color: var(--fg); font-weight: 600; }
 .markdown table { font-size: 14px; }
-.library-markdown { font-size: 14px; font-weight: 500; }
+.library-markdown { font-size: 14px; font-weight: 400; }
+.library-markdown h1, .library-markdown h2, .library-markdown h3 { color: var(--fg); font-weight: 600; }
 .library-markdown h1 { font-size: 22px; }
 .library-markdown h2 { font-size: 18px; }
 .library-markdown h3 { font-size: 15px; }
-.library-markdown pre, .library-markdown code { font-size: 12px; }
-.library-list-head { font-size: 13px; }
-.library-location { font-size: 13px; }
-.library-document-head { font-size: 13px; }
-.library-entry-name strong { font-size: 13px; font-weight: 550; }
-.library-entry-name small { font-size: 11px; }
-.library-empty { font-size: 13px; }
-.settings-page-head p, .page-head p { font-size: 14px; }
-.dialog-section p { font-size: 13px; }
-.provider-name { font-size: 14px; }
-.provider-meta { font-size: 12px; }
-.form-grid label > span { font-size: 13px; }
-.skill-copy p { font-size: 14px; }
+.library-markdown pre, .library-markdown code { color: var(--text-secondary); font-size: 12px; }
+.library-markdown strong, .library-markdown b { color: var(--fg); font-weight: 600; }
+.library-list-head { font-size: 12px; }
+.library-location { font-size: 12px; }
+.library-document-head { font-size: 12px; }
+.library-entry-name strong { font-size: 12px; font-weight: 500; }
+.library-entry-name small { font-size: 10px; }
+.library-empty { font-size: 12px; }
+.settings-page-head p, .page-head p { font-size: 13px; }
+.dialog-section p { font-size: 12px; }
+.provider-name { font-size: 13px; }
+.provider-meta { font-size: 11px; }
+.form-grid label > span { font-size: 12px; }
+.skill-copy p { font-size: 13px; }
