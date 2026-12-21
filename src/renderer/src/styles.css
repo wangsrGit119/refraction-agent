@@ -204,6 +204,9 @@ a { color: var(--accent); text-decoration: none; }
 .msg-skills { margin-top: 6px; }
 .msg-skill { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
 .message-actions { display: flex; gap: 3px; margin-top: 7px; opacity: 0; transition: opacity .16s; }
+.task-metrics { display: flex; align-items: center; gap: 5px; margin-top: 9px; color: var(--muted); font-size: 10px; line-height: 1.3; }
+.task-metrics svg { flex: 0 0 auto; opacity: .8; }
+.task-metrics-separator { margin: 0 1px; opacity: .65; }
 .msg:hover .message-actions, .message-actions:focus-within { opacity: 1; }
 .msg.user .message-actions { justify-content: flex-end; }
 .message-action { width: 25px; height: 25px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); background: transparent; border-radius: 6px; }
@@ -448,40 +451,56 @@ a { color: var(--accent); text-decoration: none; }
 
 /* Typography follows native desktop UI conventions across macOS, Windows, and Linux. */
 body, button, input, textarea, select { font-family: var(--font-sans); }
-.sidebar-section-title { font-size: 12px; }
-.sidebar-section-title span:last-child { font-size: 11px; }
-.session-search input { font-size: 12px; }
-.sidebar-empty { font-size: 12px; }
-.session-title { font-size: 13px; }
-.session-meta { font-size: 11px; }
-.header-location { font-size: 13px; }
-.workspace-indicator { font-size: 11px; }
-.workspace-preview-title { font-size: 13px; }
-.workspace-preview-path { font-size: 11px; }
-.workspace-preview-directory, .workspace-preview-file-title { font-size: 11px; }
-.workspace-preview-entry { font-size: 12px; }
-.workspace-preview-entry small { font-size: 10px; }
-.welcome-heading p { font-size: 13px; }
-.composer-box textarea { font-size: 14px; line-height: 1.65; }
-.composer-chip { font-size: 11px; }
-.composer-caption { font-size: 10px; }
-.chat-hint { font-size: 13px; }
-.msg .body { font-size: 14px; line-height: 1.75; }
-.thinking-text { font-size: 13px; }
-.tool-head { font-size: 12px; }
-.tool-summary { font-size: 12px; }
-.tool-time, .tool-head .chev { font-size: 11px; }
-.tool-body pre { font-size: 12px; line-height: 1.55; }
-.chat-file-changes { font-size: 12px; }
-.markdown { font-size: 14px; line-height: 1.75; }
-.markdown h1 { font-size: 24px; }
-.markdown h2 { font-size: 19px; }
-.markdown h3 { font-size: 16px; }
-.markdown code { font-size: 12px; }
-.markdown table { font-size: 13px; }
-.settings-page-head p, .page-head p { font-size: 13px; }
-.dialog-section p { font-size: 12px; }
-.provider-name { font-size: 13px; }
-.provider-meta { font-size: 11px; }
-.form-grid label > span { font-size: 12px; }
-.skill-copy p { font-size: 13px; }
+body { font-size: 15px; font-weight: 500; }
+.new-session { font-size: 14px; font-weight: 550; }
+.primary-nav button { font-size: 14px; font-weight: 500; }
+.sidebar-section-title { font-size: 13px; }
+.sidebar-section-title span:last-child { font-size: 12px; }
+.session-search input { font-size: 13px; }
+.sidebar-empty { font-size: 13px; }
+.session-title { font-size: 14px; font-weight: 550; }
+.session-meta { font-size: 12px; }
+.sidebar-profile strong { font-size: 12px; }
+.sidebar-profile small { font-size: 10px; }
+.header-location { font-size: 14px; }
+.workspace-indicator { font-size: 12px; }
+.workspace-preview-title { font-size: 14px; }
+.workspace-preview-path { font-size: 12px; }
+.workspace-preview-directory, .workspace-preview-file-title { font-size: 12px; }
+.workspace-preview-entry { font-size: 13px; }
+.workspace-preview-entry small { font-size: 11px; }
+.welcome-heading p { font-size: 14px; }
+.composer-box textarea { font-size: 15px; line-height: 1.65; }
+.composer-chip { font-size: 12px; }
+.composer-caption { font-size: 11px; }
+.chat-hint { font-size: 14px; }
+.msg .body { font-size: 15px; font-weight: 550; line-height: 1.75; }
+.thinking-text { font-size: 14px; }
+.tool-head { font-size: 13px; }
+.tool-summary { font-size: 13px; }
+.tool-time, .tool-head .chev { font-size: 12px; }
+.tool-body pre { font-size: 13px; line-height: 1.55; }
+.chat-file-changes { font-size: 13px; }
+.markdown { font-size: 15px; font-weight: 550; line-height: 1.75; }
+.markdown h1 { font-size: 26px; }
+.markdown h2 { font-size: 20px; }
+.markdown h3 { font-size: 17px; }
+.markdown code { font-size: 13px; }
+.markdown table { font-size: 14px; }
+.library-markdown { font-size: 14px; font-weight: 500; }
+.library-markdown h1 { font-size: 22px; }
+.library-markdown h2 { font-size: 18px; }
+.library-markdown h3 { font-size: 15px; }
+.library-markdown pre, .library-markdown code { font-size: 12px; }
+.library-list-head { font-size: 13px; }
+.library-location { font-size: 13px; }
+.library-document-head { font-size: 13px; }
+.library-entry-name strong { font-size: 13px; font-weight: 550; }
+.library-entry-name small { font-size: 11px; }
+.library-empty { font-size: 13px; }
+.settings-page-head p, .page-head p { font-size: 14px; }
+.dialog-section p { font-size: 13px; }
+.provider-name { font-size: 14px; }
+.provider-meta { font-size: 12px; }
+.form-grid label > span { font-size: 13px; }
+.skill-copy p { font-size: 14px; }

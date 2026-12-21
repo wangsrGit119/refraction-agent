@@ -27,6 +27,8 @@ jobs:
       - run: npm run test:mcp
       - run: npm run test:updater
       - run: npm run test:update-metadata
+      - run: npm run test:task-metrics
+      - run: npm run test:session-title
       - run: npm run worker:smoke
       - run: npm run smoke:skills
       - run: npm run smoke:providers

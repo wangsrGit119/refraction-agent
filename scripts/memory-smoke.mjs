@@ -58,6 +58,15 @@ async function runPrompt(text) {
   await waitFor(() => events.slice(start).some((envelope) => envelope.event.kind === "agent" && envelope.event.payload.type === "agent_settled"));
 }
 const systemText = (request) => JSON.stringify(request.messages.filter((message) => message.role === "system" || message.role === "developer"));
+const promptRequest = (text, from = 0) => requests.slice(from).find((request) => request.messages.some((message) => {
+  if (message.role !== "user") return false;
+  const content = typeof message.content === "string"
+    ? message.content
+    : Array.isArray(message.content)
+      ? message.content.filter((part) => typeof part?.text === "string").map((part) => part.text).join("\n")
+      : "";
+  return content === text;
+}));
 function trackReloads(session) {
   const original = session.reload.bind(session);
   session.reload = (...args) => { reloads++; return original(...args); };
@@ -89,8 +98,8 @@ try {
   trackReloads(host.session);
   await runPrompt("check-a");
   const pathA = (await host.handle({ type: "bootstrap" })).state.sessionPath;
-  assert.match(systemText(requests.at(-1)), /shared-before/);
-  assert.match(systemText(requests.at(-1)), /only-a-before/);
+  assert.match(systemText(promptRequest("check-a")), /shared-before/);
+  assert.match(systemText(promptRequest("check-a")), /only-a-before/);
 
   await host.handle({ type: "workspace.switch", path: workspaceB });
   const sessionB = host.session;
@@ -116,9 +125,9 @@ try {
   finish(held);
   await waitFor(() => sessionB.isIdle);
   await runPrompt("check-b");
-  assert.match(systemText(requests.at(-1)), /shared-after/);
-  assert.match(systemText(requests.at(-1)), /only-b/);
-  assert.doesNotMatch(systemText(requests.at(-1)), /shared-before|only-a-after|only-a-before/);
+  assert.match(systemText(promptRequest("check-b")), /shared-after/);
+  assert.match(systemText(promptRequest("check-b")), /only-b/);
+  assert.doesNotMatch(systemText(promptRequest("check-b")), /shared-before|only-a-after|only-a-before/);
   assert.equal(reloads, 0);
 
   // A linked metadata directory must be rejected before initialization follows it.
@@ -132,7 +141,7 @@ try {
   assert.equal(host.session, sessionB, "Rejecting an unsafe workspace must keep the current chat active");
   assert.equal(host.opts.workspace, workspaceB, "Rejecting an unsafe workspace must preserve the current workspace");
   await runPrompt("check-b-after-rejection");
-  assert.match(systemText(requests.at(-1)), /only-b/);
+  assert.match(systemText(promptRequest("check-b-after-rejection")), /only-b/);
   console.log("PASS memory: parallel sessions retain global/workspace boundaries, active runs continue after memory writes, requests use fresh memory, and rejected symlink workspace switches preserve the active chat.");
 } finally {
   for (const session of new Set([host?.session, ...[...(host?.suspendedSessions?.values() ?? [])].map((context) => context.session)])) {

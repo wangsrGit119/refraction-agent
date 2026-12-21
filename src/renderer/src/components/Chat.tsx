@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import { defaultSchema } from "rehype-sanitize";
 import { extractText, useStore, type ChatMessage, type FileChange, type ToolState } from "../store";
-import { t } from "../i18n";
+import { currentUiLanguage, t } from "../i18n";
 import { Icon } from "./Icon";
 import { localFilePath, normalizeLocalFileLinks } from "@shared/file-links";
 
@@ -183,7 +183,7 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
 
   // 出错时 pi 发的是一条 content 为空的 assistant 消息。
   // 直接 return null 的话界面上什么都没有，用户只会觉得「发了没反应」。
-  if (!text.trim() && !attachmentNames.length && !skillNames.length && !streaming) {
+  if (!text.trim() && !attachmentNames.length && !skillNames.length && !streaming && !message.taskMetrics) {
     if (failed) {
       return (
         <div className="msg assistant failed">
@@ -192,6 +192,7 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
             <p className="plain">
               {message.stopReason === "aborted" ? t("本轮已中止。", "This turn was stopped.") : t("这轮没有产出内容（模型调用失败）。", "No content was produced (the model call failed).")}
             </p>
+            {message.taskMetrics && <TaskMetricsFooter metrics={message.taskMetrics} />}
           </div>
         </div>
       );
@@ -246,6 +247,7 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
           </div>
         )}
         </div>
+        {!isUser && message.taskMetrics && !streaming && <TaskMetricsFooter metrics={message.taskMetrics} />}
         <MessageActions
           copied={copied}
           onCopy={() => void copyMessage()}
@@ -254,6 +256,37 @@ function MessageBubble({ message, streaming }: { message: ChatMessage; streaming
       </div>
     </div>
   );
+}
+
+function TaskMetricsFooter({ metrics }: { metrics: NonNullable<ChatMessage["taskMetrics"]> }) {
+  const duration = formatTaskDuration(metrics.durationMs);
+  const totalTokens = metrics.totalTokens;
+  const tokenLabel = totalTokens === undefined
+    ? t("Token 用量暂不可用", "Token usage unavailable")
+    : t(`约 ${formatTaskTokens(totalTokens)} tokens`, `~${formatTaskTokens(totalTokens)} tokens`);
+  const detail = metrics.inputTokens !== undefined && metrics.outputTokens !== undefined
+    ? t(`输入 ${formatTaskTokens(metrics.inputTokens)} · 输出 ${formatTaskTokens(metrics.outputTokens)} · 总量含缓存`, `Input ${formatTaskTokens(metrics.inputTokens)} · output ${formatTaskTokens(metrics.outputTokens)} · total includes cache`)
+    : tokenLabel;
+  return <div className="task-metrics" title={detail}>
+    <Icon name="clock" size={12} />
+    <span>{duration}</span>
+    <span className="task-metrics-separator">·</span>
+    <span>{tokenLabel}</span>
+  </div>;
+}
+
+function formatTaskDuration(durationMs: number): string {
+  const seconds = Math.max(0, durationMs) / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = Math.floor(seconds % 60).toString().padStart(2, "0");
+  return `${minutes}m ${remainder}s`;
+}
+
+function formatTaskTokens(tokens: number): string {
+  const rounded = Math.max(0, Math.round(tokens));
+  const locale = currentUiLanguage() === "en" ? "en-US" : "zh-CN";
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(rounded);
 }
 
 function InlineMessageEditor({ message, onCancel }: { message: ChatMessage; onCancel: () => void }) {

@@ -1,6 +1,6 @@
 {
   "name": "refraction-agent",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "private": true,
   "type": "module",
   "description": "Zheguang — your private AI workspace",
@@ -101,6 +101,8 @@
     "test:mcp": "node --test scripts/mcp.test.mjs",
     "test:updater": "node --test scripts/updater.test.mjs scripts/update-install.test.mjs",
     "test:update-metadata": "node --test scripts/update-metadata.test.mjs",
+    "test:task-metrics": "node --test scripts/task-metrics.test.mjs",
+    "test:session-title": "node --test scripts/session-title.test.mjs",
     "smoke:workspace-preview": "node scripts/run-workspace-preview-smoke.cjs",
     "smoke:request-debug": "node scripts/request-debug-smoke.mjs",
     "smoke:session-delete": "node scripts/session-delete-smoke.mjs",

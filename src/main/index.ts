@@ -1,9 +1,10 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, Menu, nativeImage } from "electron";
+import { app, BrowserWindow, Menu, nativeImage, Notification } from "electron";
 import { registerIpc } from "./ipc.js";
 import { BrowseManager } from "./browse.js";
 import { Store } from "./store.js";
+import { createTaskNotificationHandler } from "./task-notifications.js";
 import { resolveWorkerPath, Supervisor } from "./supervisor.js";
 import { UpdateManager } from "./updater.js";
 import { createWindow } from "./window.js";
@@ -61,7 +62,16 @@ if (!app.requestSingleInstanceLock()) {
       mcpServers: store.getMcpServers(),
     });
 
+    const handleTaskNotification = createTaskNotificationHandler((content) => {
+      if (!Notification.isSupported()) return;
+      try {
+        new Notification(content).show();
+      } catch (error) {
+        console.warn("[agent] 桌面通知无法显示", error);
+      }
+    }, () => store.language);
     supervisor.onEvent((envelope) => {
+      handleTaskNotification(envelope, !!win && !win.isDestroyed() && win.isFocused());
       if (win && !win.isDestroyed()) win.webContents.send("refraction-agent:event", envelope);
     });
     supervisor.start();

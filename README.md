@@ -9,6 +9,7 @@ Zheguang is a locally running desktop AI workspace for macOS, Windows, and Linux
 ## Features
 
 - Manage conversations across workspaces. Agent tasks continue in the background when you switch to another conversation.
+- Give conversations a concise title based on the first request, and show elapsed time and approximate token usage for each answer. A desktop notification appears when a task finishes while the app is in the background.
 - Open a workspace in the system file manager.
 - Stream responses and tool activity, including files being generated or edited and line counts.
 - Browse and preview workspace files in a resizable side panel. Local HTML runs in a sandbox with network access disabled.

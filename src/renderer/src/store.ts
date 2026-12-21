@@ -51,6 +51,7 @@ export interface ChatMessage {
   skills?: string[];
   /** Pi session entry used to create a new branch when editing this message. */
   sessionEntryId?: string;
+  taskMetrics?: { durationMs: number; inputTokens?: number; outputTokens?: number; totalTokens?: number };
 }
 
 interface EditingMessageState {
@@ -1140,6 +1141,7 @@ function normalizeMessage(raw: any): ChatMessage {
     attachments: user?.attachments,
     skills: user?.skills,
     sessionEntryId: typeof raw?.sessionEntryId === "string" ? raw.sessionEntryId : undefined,
+    taskMetrics: raw?.taskMetrics && typeof raw.taskMetrics.durationMs === "number" ? raw.taskMetrics : undefined,
     ts: Number(raw?.timestamp ?? Date.now()),
     stopReason: typeof raw?.stopReason === "string" ? raw.stopReason : undefined,
   };
