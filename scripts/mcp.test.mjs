@@ -81,7 +81,7 @@ async function fixture(t, initial = []) {
   registerIpc(store, supervisor, () => ({}), undefined, browse);
   return {
     root, store, state, applied, runtimeServers: () => structuredClone(runtimeServers),
-    writeConfig: (value) => writeFile(selectedFile, JSON.stringify(value)),
+    writeConfig: (value) => writeFile(selectedFile, Buffer.isBuffer(value) || typeof value === "string" ? value : JSON.stringify(value)),
     invoke: (command) => handler({}, command),
   };
 }
@@ -102,6 +102,53 @@ test("MCP JSON import keeps stdio and HTTP servers disabled and hides remote cre
   assert.equal(confirmations.length, 1);
   assert.doesNotMatch(JSON.stringify(result), /synthetic-|account|\/private/);
   assert.doesNotMatch(JSON.stringify(confirmations), /synthetic-/);
+});
+
+test("MCP JSON import accepts UTF-8 BOM and UTF-16 BOM files", async (t) => {
+  const json = JSON.stringify({ mcpServers: { local: { command: "node", args: ["server.mjs"] } } });
+  const utf16le = Buffer.from(json, "utf16le");
+  const utf16be = Buffer.from(utf16le);
+  utf16be.swap16();
+  const files = [
+    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(json, "utf8")]),
+    Buffer.concat([Buffer.from([0xff, 0xfe]), utf16le]),
+    Buffer.concat([Buffer.from([0xfe, 0xff]), utf16be]),
+  ];
+
+  for (const content of files) {
+    const f = await fixture(t);
+    await f.writeConfig(content);
+    const result = await f.invoke({ type: "mcp.servers.import" });
+    assert.equal(result.length, 1);
+    assert.equal(result[0].name, "local");
+    assert.equal(result[0].enabled, false);
+  }
+});
+
+test("MCP JSON import rejects non-JSON files without changing configuration", async (t) => {
+  const f = await fixture(t);
+  await f.writeConfig(Buffer.from("bplist00synthetic plist payload", "ascii"));
+  await assert.rejects(f.invoke({ type: "mcp.servers.import" }), (error) => {
+    assert.match(error.message, /编码无效|JSON/);
+    assert.doesNotMatch(error.message, /plist/i);
+    return true;
+  });
+  assert.deepEqual(f.store.getMcpServers(), []);
+  assert.equal(f.applied.length, 0);
+});
+
+test("MCP JSON import rejects truncated UTF-16 files as encoding errors", async (t) => {
+  const f = await fixture(t);
+  await f.writeConfig(Buffer.from([0xff, 0xfe, 0x7b]));
+  await assert.rejects(f.invoke({ type: "mcp.servers.import" }), /编码无效/);
+  assert.deepEqual(f.store.getMcpServers(), []);
+});
+
+test("MCP JSON syntax errors report a line and column without echoing file contents", async (t) => {
+  const f = await fixture(t);
+  await f.writeConfig('{\n  "mcpServers": {,\n}');
+  await assert.rejects(f.invoke({ type: "mcp.servers.import" }), /第 2 行，第 \d+ 列/);
+  assert.deepEqual(f.store.getMcpServers(), []);
 });
 
 test("unsafe MCP transports, shell values, OAuth and malformed JSON shapes never reach persistence", async (t) => {

@@ -508,9 +508,20 @@ export function registerIpc(
     if (selected.canceled || !file) return null;
     const stat = await fs.stat(file);
     if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error("MCP 配置必须是 2 MB 以内的 JSON 文件");
+    let content: Buffer;
+    try { content = await fs.readFile(file); }
+    catch { throw new Error("无法读取 MCP JSON 文件，请检查文件权限或文件是否仍存在"); }
+    let text: string;
+    try { text = decodeMcpJsonText(content); }
+    catch { throw new Error("MCP JSON 文件编码无效，请使用 UTF-8 或 UTF-16 编码"); }
     let parsed: unknown;
-    try { parsed = JSON.parse(await fs.readFile(file, "utf8")); }
-    catch { throw new Error("无法解析 MCP JSON 文件"); }
+    try { parsed = JSON.parse(text); }
+    catch (error) {
+      const location = jsonSyntaxLocation(error, text);
+      throw new Error(location
+        ? `MCP JSON 语法错误：第 ${location.line} 行，第 ${location.column} 列。请检查 JSON 格式、注释和多余逗号。`
+        : "无法解析 MCP JSON 文件，请检查 JSON 格式、注释和多余逗号");
+    }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !("mcpServers" in parsed)) {
       throw new Error("配置文件需要包含 mcpServers 对象");
     }
@@ -546,6 +557,29 @@ export function registerIpc(
     if (result.response !== 0) return null;
     const servers = [...existing, ...imported];
     return mcpServerSummaries(await applyMcpServers(servers));
+  }
+
+  function decodeMcpJsonText(content: Buffer): string {
+    if (content.length >= 2 && content[0] === 0xff && content[1] === 0xfe) {
+      return new TextDecoder("utf-16le", { fatal: true }).decode(content.subarray(2));
+    }
+    if (content.length >= 2 && content[0] === 0xfe && content[1] === 0xff) {
+      return new TextDecoder("utf-16be", { fatal: true }).decode(content.subarray(2));
+    }
+    const offset = content.length >= 3 && content[0] === 0xef && content[1] === 0xbb && content[2] === 0xbf ? 3 : 0;
+    return new TextDecoder("utf-8", { fatal: true }).decode(content.subarray(offset));
+  }
+
+  function jsonSyntaxLocation(error: unknown, text: string): { line: number; column: number } | null {
+    if (!(error instanceof SyntaxError)) return null;
+    const message = error.message;
+    const explicit = message.match(/line\s+(\d+)\s+column\s+(\d+)/i);
+    if (explicit) return { line: Number(explicit[1]), column: Number(explicit[2]) };
+    const position = message.match(/position\s+(\d+)/i);
+    if (!position) return null;
+    const prefix = text.slice(0, Number(position[1]));
+    const line = prefix.split("\n").length;
+    return { line, column: prefix.length - prefix.lastIndexOf("\n") };
   }
 
   async function applyMcpServers(servers: McpServerDefinition[]): Promise<McpServerDefinition[]> {
