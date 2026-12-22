@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import type { ThinkingLevel } from "@shared/ipc";
 import { useStore } from "../store";
 import { Icon } from "./Icon";
@@ -35,12 +35,15 @@ export function Composer({ disabled }: { disabled: boolean }) {
   const setPermissionMode = useStore((s) => s.setPermissionMode);
   const attachments = useStore((s) => s.attachments);
   const pickAttachments = useStore((s) => s.pickAttachments);
+  const addDroppedAttachments = useStore((s) => s.addDroppedAttachments);
   const removeAttachment = useStore((s) => s.removeAttachment);
   const availableSkills = useStore((s) => s.availableSkills);
   const thinking = useStore((s) => s.session?.thinkingLevel ?? "off");
   const thinkingLevels = useStore((s) => s.session?.availableThinkingLevels);
   const canChangeThinking = !!thinkingLevels && thinkingLevels.length > 1;
   const input = useRef<HTMLTextAreaElement>(null);
+  const dragDepth = useRef(0);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const availableModels = useMemo(() => models.filter((model) => model.available), [models]);
   // 下拉展开时按渠道分组（渠道名作分组标题，模型列在下面），收起时只显示模型名
   const modelGroups = useMemo(() => {
@@ -105,8 +108,44 @@ export function Composer({ disabled }: { disabled: boolean }) {
     }
   }
 
+  function isFileDrag(event: DragEvent) {
+    return Array.from(event.dataTransfer.types).includes("Files");
+  }
+
+  function handleDragEnter(event: DragEvent<HTMLDivElement>) {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    if (disabled || navigationBusy) return;
+    dragDepth.current += 1;
+    setDraggingFiles(true);
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDraggingFiles(false);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDraggingFiles(false);
+    if (disabled || navigationBusy) return;
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length) void addDroppedAttachments(files);
+  }
+
   return <div className="composer-shell">
-    <div className="composer-box">
+    <div
+      className={`composer-box ${draggingFiles ? "is-file-dragging" : ""}`}
+      onDragEnter={handleDragEnter}
+      onDragOver={(event) => { if (isFileDrag(event)) { event.preventDefault(); event.dataTransfer.dropEffect = disabled || navigationBusy ? "none" : "copy"; } }}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {draggingFiles && <div className="composer-drop-overlay" aria-live="polite">{t("松开鼠标，将文件添加到对话", "Drop files to attach them to this chat")}</div>}
       {attachments.length > 0 && <div className="composer-attachments">{attachments.map((item, index) => <span className="composer-attachment" key={`${item.path}-${index}`} title={item.path}><Icon name={item.image ? "file" : "code"} size={13} />{item.name}<button onClick={() => removeAttachment(index)} aria-label={t(`移除 ${item.name}`, `Remove ${item.name}`)}>×</button></span>)}</div>}
       {selectedSkill && <div className="composer-skill-pill"><Icon name="spark" size={13} />{t("技能", "Skill")}：{selectedSkill}<button onClick={() => setSelectedSkill(null)} aria-label={t("移除当前技能")}>×</button></div>}
       <textarea ref={input} value={text} rows={1} placeholder={disabled ? t("连接一个模型，开始你的工作") : t(`给${agentName}一个任务，或者问任何问题…`, `Give ${agentName} a task or ask anything…`)} disabled={disabled} onChange={(event) => { setText(event.target.value); event.currentTarget.style.height = "auto"; event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 180)}px`; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />

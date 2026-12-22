@@ -22,6 +22,15 @@ export function registerIpc(
     if (!parsed.success) throw new Error("非法命令");
     return route(parsed.data);
   });
+  ipcMain.handle("refraction-agent:attachment-drop", async (event, rawPaths: unknown) => {
+    const win = getWindow();
+    if (!win || event.sender !== win.webContents) throw new Error("只能从应用窗口添加拖入的文件");
+    if (!Array.isArray(rawPaths) || rawPaths.length > 64
+      || rawPaths.some((file) => typeof file !== "string" || file.length === 0 || file.length > 4096 || !path.isAbsolute(file))) {
+      throw new Error("拖入的文件列表无效");
+    }
+    return processAttachmentPaths(rawPaths.slice(0, 8));
+  });
 
   async function route(cmd: Command): Promise<unknown> {
     switch (cmd.type) {
@@ -169,31 +178,7 @@ export function registerIpc(
           properties: ["openFile", "multiSelections"],
         });
         if (selected.canceled) return [];
-        const attachments = [];
-        let imageBytes = 0;
-        for (const selectedFile of selected.filePaths.slice(0, 8)) {
-          const file = await fs.realpath(selectedFile);
-          const stat = await fs.stat(file);
-          if (!stat.isFile()) continue;
-          const name = path.basename(file);
-          const extension = path.extname(file).toLowerCase();
-          if ([".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extension)) {
-            if (stat.size > 8 * 1024 * 1024) throw new Error(`${name} 超过 8 MB，暂不支持作为图片添加`);
-            imageBytes += stat.size;
-            if (imageBytes > 16 * 1024 * 1024) throw new Error("单次添加的图片总大小不能超过 16 MB");
-            const mimeType = extension === ".jpg" ? "image/jpeg" : extension === ".jpeg" ? "image/jpeg" : `image/${extension.slice(1)}`;
-            attachments.push({ name, path: file, image: { type: "image", data: (await fs.readFile(file)).toString("base64"), mimeType } });
-          } else if (stat.size <= 1024 * 1024 && ![".pdf", ".docx", ".xlsx", ".pptx", ".zip"].includes(extension)) {
-            const data = await fs.readFile(file);
-            if (!data.includes(0)) {
-              try { attachments.push({ name, path: file, text: new TextDecoder("utf-8", { fatal: true }).decode(data) }); }
-              catch { attachments.push({ name, path: file }); }
-            }
-            else attachments.push({ name, path: file });
-          } else attachments.push({ name, path: file });
-        }
-        for (const attachment of attachments) pickedAttachments.add(attachment.path);
-        return attachments;
+        return processAttachmentPaths(selected.filePaths.slice(0, 8));
       }
       case "clipboard.writeText":
         clipboard.writeText(cmd.text);
@@ -492,6 +477,34 @@ export function registerIpc(
       default:
         return supervisor.request(cmd);
     }
+  }
+
+  async function processAttachmentPaths(filePaths: string[]) {
+    const attachments = [];
+    let imageBytes = 0;
+    for (const selectedFile of filePaths) {
+      const file = await fs.realpath(selectedFile);
+      const stat = await fs.stat(file);
+      if (!stat.isFile()) continue;
+      const name = path.basename(file);
+      const extension = path.extname(file).toLowerCase();
+      if ([".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extension)) {
+        if (stat.size > 8 * 1024 * 1024) throw new Error(`${name} 超过 8 MB，暂不支持作为图片添加`);
+        imageBytes += stat.size;
+        if (imageBytes > 16 * 1024 * 1024) throw new Error("单次添加的图片总大小不能超过 16 MB");
+        const mimeType = extension === ".jpg" ? "image/jpeg" : extension === ".jpeg" ? "image/jpeg" : `image/${extension.slice(1)}`;
+        attachments.push({ name, path: file, image: { type: "image" as const, data: (await fs.readFile(file)).toString("base64"), mimeType } });
+      } else if (stat.size <= 1024 * 1024 && ![".pdf", ".docx", ".xlsx", ".pptx", ".zip"].includes(extension)) {
+        const data = await fs.readFile(file);
+        if (!data.includes(0)) {
+          try { attachments.push({ name, path: file, text: new TextDecoder("utf-8", { fatal: true }).decode(data) }); }
+          catch { attachments.push({ name, path: file }); }
+        }
+        else attachments.push({ name, path: file });
+      } else attachments.push({ name, path: file });
+    }
+    for (const attachment of attachments) pickedAttachments.add(attachment.path);
+    return attachments;
   }
 
   async function importMcpServers(): Promise<McpServerSummary[] | null> {

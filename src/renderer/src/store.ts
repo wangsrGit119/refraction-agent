@@ -145,6 +145,7 @@ interface Store {
   sendEditedMessage: (text: string) => Promise<boolean>;
   copyText: (text: string) => Promise<boolean>;
   pickAttachments: () => Promise<void>;
+  addDroppedAttachments: (files: File[]) => Promise<void>;
   removeAttachment: (index: number) => void;
   availableSkills: () => Promise<{ name: string; description: string }[]>;
   abort: () => Promise<void>;
@@ -553,6 +554,18 @@ export const useStore = create<Store>((set, get) => ({
   pickAttachments: async () => {
     try {
       const picked = await window.refractionAgent.invoke({ type: "attachment.pick" }) as PickedAttachment[];
+      if (!picked.length) return;
+      set((state) => ({
+        attachments: [...state.attachments, ...picked].slice(0, 8),
+        ...(state.attachments.length + picked.length > 8 ? { notice: "一次最多附加 8 个文件" } : {}),
+      }));
+    } catch (err) {
+      set({ error: cleanIpcError(err) });
+    }
+  },
+  addDroppedAttachments: async (files) => {
+    try {
+      const picked = await window.refractionAgent.addDroppedFiles(files) as PickedAttachment[];
       if (!picked.length) return;
       set((state) => ({
         attachments: [...state.attachments, ...picked].slice(0, 8),

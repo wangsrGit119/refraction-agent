@@ -6,13 +6,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { build } from "esbuild";
 
-let handler;
+const handlers = new Map();
 let selectedFile;
 let confirmation = 0;
 const confirmations = [];
 globalThis.__mcpTestElectron = {
   app: {}, BrowserWindow: class {}, clipboard: {}, nativeImage: {}, shell: {},
-  ipcMain: { handle: (_channel, callback) => { handler = callback; } },
+  ipcMain: { handle: (channel, callback) => { handlers.set(channel, callback); } },
   dialog: {
     showOpenDialog: async () => ({ canceled: !selectedFile, filePaths: selectedFile ? [selectedFile] : [] }),
     showMessageBox: async (_window, options) => { confirmations.push(options); return { response: confirmation }; },
@@ -82,7 +82,7 @@ async function fixture(t, initial = []) {
   return {
     root, store, state, applied, runtimeServers: () => structuredClone(runtimeServers),
     writeConfig: (value) => writeFile(selectedFile, Buffer.isBuffer(value) || typeof value === "string" ? value : JSON.stringify(value)),
-    invoke: (command) => handler({}, command),
+    invoke: (command) => handlers.get("refraction-agent:cmd")({}, command),
   };
 }
 

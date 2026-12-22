@@ -1,9 +1,13 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { UpdateStatus } from "@shared/ipc";
 
 const api = {
   isWindows: process.platform === "win32",
   invoke: (command: unknown): Promise<unknown> => ipcRenderer.invoke("refraction-agent:cmd", command),
+  addDroppedFiles: (files: File[]): Promise<unknown> => {
+    const paths = files.map((file) => webUtils.getPathForFile(file)).filter(Boolean);
+    return ipcRenderer.invoke("refraction-agent:attachment-drop", paths);
+  },
   onEvent: (cb: (envelope: unknown) => void): (() => void) => {
     const listener = (_e: unknown, envelope: unknown) => cb(envelope);
     ipcRenderer.on("refraction-agent:event", listener);

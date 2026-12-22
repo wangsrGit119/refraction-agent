@@ -11,7 +11,7 @@ let installs = 0;
 let phase = "downloaded";
 const electron = {
   app: {}, BrowserWindow: class {}, clipboard: { writeText: () => {} }, dialog: {}, nativeImage: {}, shell: {},
-  ipcMain: { handle: (_name, callback) => { route = callback; } },
+  ipcMain: { handle: (name, callback) => { if (name === "refraction-agent:cmd") route = callback; } },
 };
 globalThis.__updateIpcElectron = electron;
 const bundle = await build({

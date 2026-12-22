@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
 
-let handler;
+const handlers = new Map();
+let mainWindow;
 const opened = [];
 const revealed = [];
 let clipboardText = "";
@@ -17,7 +18,7 @@ const mocks = {
   dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: selectedFiles }) },
   shell: { openPath: async (file) => { opened.push(file); return ""; }, showItemInFolder: (file) => { revealed.push(file); } },
   clipboard: { writeText: (text) => { clipboardText = text; } },
-  ipcMain: { handle: (_channel, callback) => { handler = callback; } },
+  ipcMain: { handle: (channel, callback) => { handlers.set(channel, callback); } },
 };
 globalThis.__refractionAttachmentElectron = mocks;
 const bundled = await build({
@@ -37,6 +38,7 @@ function install(workspace) {
   opened.length = 0;
   revealed.length = 0;
   const store = { workspace, language: "zh-CN" };
+  mainWindow = { webContents: {} };
   registerIpc(store, {
     request: async (command) => {
       assert.equal(command.type, "attachment.resolve");
@@ -49,10 +51,11 @@ function install(workspace) {
       if (!path) throw new Error("不是当前对话");
       return { path };
     },
-  }, () => ({}));
+  }, () => mainWindow);
   return store;
 }
-function invoke(command) { return handler({}, command); }
+function invoke(command) { return handlers.get("refraction-agent:cmd")({}, command); }
+function invokeDrop(paths, sender = mainWindow.webContents) { return handlers.get("refraction-agent:attachment-drop")({ sender }, paths); }
 const open = (index, extra = {}) => invoke({ type: "attachment.open", sessionId: "current-chat", timestamp: 100, index, ...extra });
 
 test("sent attachments open through the default app with picker and replay authorization", async () => {
@@ -73,6 +76,11 @@ test("sent attachments open through the default app with picker and replay autho
     selectedFiles = [html, image, pdf];
     const picked = await invoke({ type: "attachment.pick" });
     assert.deepEqual(picked.map((item) => item.path), [html, image, pdf]);
+    const dropped = await invokeDrop([html, image]);
+    assert.deepEqual(dropped.map((item) => item.path), [html, image]);
+    await assert.rejects(invokeDrop([unrelated], {}), /只能从应用窗口/);
+    await assert.rejects(invokeDrop(Array.from({ length: 65 }, () => html)), /列表无效/);
+    assert.deepEqual((await invokeDrop(Array.from({ length: 8 }, () => html))).map((item) => item.path), Array(8).fill(html));
     for (const [index, attachment] of picked.entries()) await open(index, { pickedPath: attachment.path });
     assert.deepEqual(opened, [html, image, pdf], "Every picked file must open before the worker echoes its user message");
 

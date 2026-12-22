@@ -6,6 +6,7 @@ declare global {
     refractionAgent: {
       isWindows: boolean;
       invoke: (command: unknown) => Promise<unknown>;
+      addDroppedFiles: (files: File[]) => Promise<unknown>;
       onEvent: (cb: (envelope: Envelope) => void) => () => void;
       onUpdateStatus: (cb: (status: UpdateStatus) => void) => () => void;
       minimizeWindow: () => void;
